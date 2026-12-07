@@ -255,7 +255,7 @@ if (isset($post->save)) {
   th {
     text-align: center;
   }
-
+x
   td {
     vertical-align: top !important;
   }

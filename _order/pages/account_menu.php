@@ -97,6 +97,21 @@ foreach ($items as $it) {
     line-height: 1.25;
     color: #222;
   }
+  .view-all-logout {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #fff;
+    border-radius: 16px;
+    padding: 16px;
+    color: #b42318;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .view-all-logout .material-symbols-outlined {
+    font-size: 22px;
+  }
   #viewAllSearchWrap {
     display: none;
     padding: 0 16px 12px;
@@ -147,6 +162,10 @@ foreach ($items as $it) {
         </div>
       </section>
     <?php $gi++; endforeach; ?>
+    <a class="view-all-logout" href="?page=logout">
+      <span class="material-symbols-outlined" aria-hidden="true">logout</span>
+      Logout
+    </a>
   </div>
 </div>
 
