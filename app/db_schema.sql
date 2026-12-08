@@ -2042,6 +2042,7 @@ CREATE TABLE `sys_sites` (
 CREATE TABLE `sys_token` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
   `user_id` int(10) unsigned NOT NULL,
+  `principal_type` enum('a','c') DEFAULT NULL,
   `token` varchar(64) NOT NULL,
   PRIMARY KEY (`id`,`user_id`,`token`)
 ) ENGINE=MyISAM AUTO_INCREMENT=269 DEFAULT CHARSET=latin1;
@@ -2059,6 +2060,7 @@ CREATE TABLE `sys_user` (
   `u_date_created` timestamp NOT NULL DEFAULT current_timestamp(),
   `u_loggedin` tinyint(1) unsigned NOT NULL DEFAULT 0,
   `u_last_login_time` datetime DEFAULT NULL,
+  `u_last_logout_time` datetime DEFAULT NULL,
   `u_last_ip` varchar(42) DEFAULT NULL,
   `u_remarks` text DEFAULT NULL,
   `u_email` varchar(128) DEFAULT NULL,

@@ -5,7 +5,7 @@ function orderadminSanitizeApiLogValue($value, $key = '')
     if (is_string($key)) {
         $key = preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $key);
         $key = strtolower(preg_replace('/[^a-z0-9]+/i', '_', $key));
-        if (preg_match('/(^|_)(password|passcode|pass|pin|token|jwt|authorization|bearer|secret|credential|otp|totp|api_key|device_id|session|cookie|csrf)(_|$)/', $key)) {
+        if (preg_match('/(^|_)(password|passcode|pass|pin|token|jwt|authorization|bearer|secret|credential|otp|totp|api_key|device_id|uuid|session|cookie|csrf)(_|$)/', $key)) {
             return '[REDACTED]';
         }
     }

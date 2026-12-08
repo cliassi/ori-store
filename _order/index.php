@@ -69,6 +69,10 @@ $actions = ['delivery', 'place_order','home','cnr','order_list','order','deliver
 $action = isset($get->page)?$get->page:'home';
 $response = [];
 
+if ($action === 'logout') {
+  require_once __DIR__ . '/logout.php';
+  exit;
+}
 
 // var_dump(UID) ;
 require_once 'pages/_main.php';

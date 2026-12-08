@@ -6,12 +6,22 @@ session_start();
 
 $__pushLoginLog =  'push_login.log';
 try {
+    $logGet = $_GET;
+    $logPost = $_POST;
+    foreach (['uuid', 'device_id'] as $sensitiveKey) {
+        if (isset($logGet[$sensitiveKey])) {
+            $logGet[$sensitiveKey] = '[REDACTED]';
+        }
+        if (isset($logPost[$sensitiveKey])) {
+            $logPost[$sensitiveKey] = '[REDACTED]';
+        }
+    }
     $logEntry = [
         'time' => date('Y-m-d H:i:s'),
         'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
         'ua' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
-        'get' => $_GET,
-        'post' => $_POST,
+        'get' => $logGet,
+        'post' => $logPost,
     ];
     @file_put_contents($__pushLoginLog, json_encode($logEntry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND);
 } catch (Throwable $e) {
@@ -65,6 +75,18 @@ if (isset($post->type) && isset($post->id) && isset($post->uuid)) {
         $statement->bind_param('sisss', $type, $id, $uuid, $lastIp, $lastDevice);
         if (!$statement->execute()) {
             error_log('Push subscription registration failed: ' . $statement->error);
+        } elseif (
+            in_array($type, ['a', 'c'], true)
+            && $id > 0
+            && strlen($uuid) <= 64
+        ) {
+            setcookie('push_device_uuid_' . $type, $uuid, [
+                'expires' => time() + 31536000,
+                'path' => '/',
+                'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
         }
         $statement->close();
     } else {

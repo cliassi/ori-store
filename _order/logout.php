@@ -1,0 +1,158 @@
+<?php
+require_once __DIR__ . '/env.php';
+require_once __DIR__ . '/config.php';
+
+$request = [];
+foreach ([isset($_GET) ? $_GET : [], isset($_POST) ? $_POST : []] as $source) {
+    if (is_array($source)) {
+        $request = array_merge($request, $source);
+    }
+}
+foreach (['get', 'input', 'post'] as $sourceName) {
+    if (isset($$sourceName) && is_object($$sourceName)) {
+        $request = array_merge($request, (array) $$sourceName);
+    } elseif (isset($$sourceName) && is_array($$sourceName)) {
+        $request = array_merge($request, $$sourceName);
+    }
+}
+
+$userId = filter_var(
+    isset($request['id']) ? $request['id'] : (isset($request['user_id']) ? $request['user_id'] : (isset($request['uid']) ? $request['uid'] : null)),
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$userType = isset($request['type']) && is_scalar($request['type'])
+    ? trim((string) $request['type'])
+    : (isset($request['user_type']) && is_scalar($request['user_type'])
+        ? trim((string) $request['user_type'])
+        : (isset($_COOKIE['push_device_type']) ? trim((string) $_COOKIE['push_device_type']) : ''));
+$deviceUuid = isset($request['uuid']) && is_scalar($request['uuid'])
+    ? trim((string) $request['uuid'])
+    : (isset($request['device_id']) && is_scalar($request['device_id']) ? trim((string) $request['device_id']) : '');
+if (
+    $deviceUuid === ''
+    && in_array($userType, ['a', 'c'], true)
+    && isset($_COOKIE['push_device_uuid_' . $userType])
+) {
+    $deviceUuid = trim((string) $_COOKIE['push_device_uuid_' . $userType]);
+}
+if (
+    $deviceUuid === ''
+    && isset($_COOKIE['push_device_uuid'], $_COOKIE['push_device_type'])
+    && (string) $_COOKIE['push_device_type'] === $userType
+) {
+    $deviceUuid = trim((string) $_COOKIE['push_device_uuid']);
+}
+
+$respond = function ($statusCode, array $body) {
+    http_response_code($statusCode);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+};
+
+if ($userId === false || !in_array($userType, ['a', 'c'], true) || $deviceUuid === '' || strlen($deviceUuid) > 64) {
+    $respond(400, ['ok' => false, 'error' => 'User type, id, and device UUID are required.']);
+}
+
+if (!isset($c) || !is_object($c) || !method_exists($c, 'prepare')) {
+    $respond(500, ['ok' => false, 'error' => 'Database unavailable.']);
+}
+
+try {
+    $statement = $c->prepare(
+        'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+    );
+    if (!$statement) {
+        throw new RuntimeException('Could not prepare device logout: ' . $c->error);
+    }
+    $statement->bind_param('sis', $userType, $userId, $deviceUuid);
+    if (!$statement->execute()) {
+        throw new RuntimeException('Could not remove device subscription: ' . $statement->error);
+    }
+    $subscriptionRemoved = $statement->affected_rows > 0;
+    $statement->close();
+
+    if (!$subscriptionRemoved) {
+        $respond(404, ['ok' => false, 'error' => 'No matching user device was registered.']);
+    }
+
+    $logoutSql = $userType === 'c'
+        ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
+        : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+    $statement = $c->prepare($logoutSql);
+    if (!$statement) {
+        throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
+    }
+    $statement->bind_param('i', $userId);
+    if (!$statement->execute()) {
+        throw new RuntimeException('Could not update user logout time: ' . $statement->error);
+    }
+    $statement->close();
+} catch (Throwable $error) {
+    error_log('User device logout failed: ' . $error->getMessage());
+    $respond(500, ['ok' => false, 'error' => 'Logout failed.']);
+}
+
+if (
+    isset($_COOKIE['push_device_uuid_' . $userType])
+    && hash_equals((string) $_COOKIE['push_device_uuid_' . $userType], $deviceUuid)
+) {
+    setcookie('push_device_uuid_' . $userType, '', [
+        'expires' => time() - 3600,
+        'path' => '/',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+if (
+    isset($_COOKIE['push_device_uuid'])
+    && hash_equals((string) $_COOKIE['push_device_uuid'], $deviceUuid)
+    && isset($_COOKIE['push_device_type'])
+    && (string) $_COOKIE['push_device_type'] === $userType
+) {
+    setcookie('push_device_uuid', '', [
+        'expires' => time() - 3600,
+        'path' => '/',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    setcookie('push_device_type', '', [
+        'expires' => time() - 3600,
+        'path' => '/',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+if (
+    $userType === 'c'
+    && session_status() === PHP_SESSION_ACTIVE
+    && isset($_SESSION['UID'])
+    && (int) $_SESSION['UID'] === (int) $userId
+) {
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $cookie = session_get_cookie_params();
+        setcookie(
+            session_name(),
+            '',
+            time() - 42000,
+            $cookie['path'],
+            $cookie['domain'],
+            $cookie['secure'],
+            $cookie['httponly']
+        );
+    }
+    session_destroy();
+}
+
+if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'GET') {
+    $respond(200, ['ok' => true, 'type' => $userType, 'id' => (int) $userId]);
+}
+
+header('Location: ?page=home');
+exit;

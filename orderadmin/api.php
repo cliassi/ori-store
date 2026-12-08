@@ -53,6 +53,8 @@ date_default_timezone_set('Asia/Kuala_Lumpur');
 
 require_once('env.php');
 require_once('config.php');
+/** @var mysqli|false $c */
+$c = $GLOBALS['c'];
 require_once('functions.php');
 // require_once ('f.inc.php');
 
@@ -182,7 +184,7 @@ if (in_array($action, $actions)) {
       break;
 
     case 'logout': {
-      list($statusCode, $response) = orderadminAuthLogout($c);
+      list($statusCode, $response) = orderadminAuthLogout($c, $input, $post);
       http_response_code($statusCode);
     }
       break;

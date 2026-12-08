@@ -86,6 +86,7 @@ function orderadminAuthLogin($connection, $input, $post)
     }
 
     $userId = (int) $user['id'];
+    $principalType = $isCustomer ? 'c' : 'a';
     if ($isCustomer) {
         try {
             $loginStatus = $connection->prepare(
@@ -112,11 +113,13 @@ function orderadminAuthLogin($connection, $input, $post)
     }
 
     try {
-        $insert = $connection->prepare('INSERT INTO sys_token (user_id, token) VALUES (?, ?)');
+        $insert = $connection->prepare(
+            'INSERT INTO sys_token (user_id, principal_type, token) VALUES (?, ?, ?)'
+        );
         if (!$insert) {
             return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
         }
-        $insert->bind_param('is', $userId, $token);
+        $insert->bind_param('iss', $userId, $principalType, $token);
         $saved = $insert->execute();
         $insert->close();
     } catch (Throwable $error) {
@@ -167,11 +170,12 @@ function orderadminAuthCheckCustomerSession($connection)
 
     try {
         $check = $connection->prepare(
-            'SELECT c.logout_time
+            "SELECT c.logout_time
              FROM sys_token t
              INNER JOIN customer c ON c.id = t.user_id
              WHERE t.token = ?
-             LIMIT 1'
+               AND (t.principal_type = 'c' OR t.principal_type IS NULL)
+             LIMIT 1"
         );
         if (!$check) {
             return array(500, array('error' => 1, 'message' => 'Session check unavailable'));
@@ -200,7 +204,7 @@ function orderadminAuthCheckCustomerSession($connection)
     return array(200, array('error' => 0, 'active' => true));
 }
 
-function orderadminAuthLogout($connection)
+function orderadminAuthLogout($connection, $input, $post)
 {
     if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
         return array(405, array('error' => 1, 'message' => 'POST required'));
@@ -211,12 +215,135 @@ function orderadminAuthLogout($connection)
         return array(401, array('error' => 1, 'message' => 'Bearer token required'));
     }
 
+    $deviceUuid = orderadminAuthRequestValue($input, $post, 'device_id');
+    if (!is_string($deviceUuid) || trim($deviceUuid) === '') {
+        $deviceUuid = orderadminAuthRequestValue($input, $post, 'uuid');
+    }
+    $deviceUuid = is_string($deviceUuid) ? trim($deviceUuid) : '';
+    if ($deviceUuid === '' || strlen($deviceUuid) > 64) {
+        return array(400, array('error' => 1, 'message' => 'Device UUID required'));
+    }
+
+    $requestedType = orderadminAuthRequestValue($input, $post, 'type');
+    if ($requestedType === null) {
+        $requestedType = orderadminAuthRequestValue($input, $post, 'user_type');
+    }
+    if (!is_string($requestedType) || !in_array($requestedType, array('a', 'c'), true)) {
+        $requestedType = null;
+    }
+
+    $requestedUserId = orderadminAuthRequestValue($input, $post, 'id');
+    if ($requestedUserId === null) {
+        $requestedUserId = orderadminAuthRequestValue($input, $post, 'user_id');
+    }
+    if ($requestedUserId !== null) {
+        $requestedUserId = filter_var(
+            $requestedUserId,
+            FILTER_VALIDATE_INT,
+            array('options' => array('min_range' => 1))
+        );
+        if ($requestedUserId === false) {
+            return array(400, array('error' => 1, 'message' => 'Invalid user id'));
+        }
+    }
+
     try {
-        $delete = $connection->prepare('DELETE FROM sys_token WHERE token = ?');
+        $lookup = $connection->prepare(
+            'SELECT user_id, principal_type FROM sys_token WHERE token = ? LIMIT 1'
+        );
+        if (!$lookup) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        $lookup->bind_param('s', $token);
+        if (!$lookup->execute()) {
+            $lookup->close();
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        $result = $lookup->get_result();
+        $tokenRow = $result ? $result->fetch_assoc() : false;
+        $lookup->close();
+    } catch (Throwable $error) {
+        return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+    }
+    if (!$tokenRow) {
+        return array(401, array('error' => 1, 'message' => 'Invalid token'));
+    }
+
+    $userId = (int) $tokenRow['user_id'];
+    if ($requestedUserId !== null && (int) $requestedUserId !== $userId) {
+        return array(403, array('error' => 1, 'message' => 'Token user mismatch'));
+    }
+
+    $principalType = isset($tokenRow['principal_type']) ? $tokenRow['principal_type'] : null;
+    if (!in_array($principalType, array('a', 'c'), true)) {
+        try {
+            $lookup = $connection->prepare(
+                'SELECT `type` FROM push_client WHERE id = ? AND uuid = ? LIMIT 1'
+            );
+            if (!$lookup) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            $lookup->bind_param('is', $userId, $deviceUuid);
+            if (!$lookup->execute()) {
+                $lookup->close();
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            $result = $lookup->get_result();
+            $subscription = $result ? $result->fetch_assoc() : false;
+            $lookup->close();
+            $principalType = $subscription ? $subscription['type'] : null;
+        } catch (Throwable $error) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+
+        if ($requestedType !== null && $requestedType !== $principalType) {
+            return array(403, array('error' => 1, 'message' => 'Token type mismatch'));
+        }
+    } elseif ($requestedType !== null && $requestedType !== $principalType) {
+        return array(403, array('error' => 1, 'message' => 'Token type mismatch'));
+    }
+
+    if (!in_array($principalType, array('a', 'c'), true)) {
+        return array(400, array('error' => 1, 'message' => 'User type required'));
+    }
+
+    try {
+        $removeDevice = $connection->prepare(
+            'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+        );
+        if (!$removeDevice) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        $removeDevice->bind_param('sis', $principalType, $userId, $deviceUuid);
+        $deviceRemoved = $removeDevice->execute();
+        $removedRows = $removeDevice->affected_rows;
+        $removeDevice->close();
+        if (!$deviceRemoved) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        if ($removedRows < 1) {
+            return array(404, array('error' => 1, 'message' => 'Device not registered'));
+        }
+
+        $statusSql = $principalType === 'c'
+            ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
+            : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+        $status = $connection->prepare($statusSql);
+        if (!$status) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        $status->bind_param('i', $userId);
+        $updated = $status->execute();
+        $status->close();
+        if (!$updated) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+
+        $delete = $connection->prepare('DELETE FROM sys_token WHERE token = ? AND user_id = ?');
         if (!$delete) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
-        $delete->bind_param('s', $token);
+        $delete->bind_param('si', $token, $userId);
         $deleted = $delete->execute();
         $affectedRows = $delete->affected_rows;
         $delete->close();
@@ -230,5 +357,10 @@ function orderadminAuthLogout($connection)
         return array(401, array('error' => 1, 'message' => 'Invalid token'));
     }
 
-    return array(200, array('error' => 0, 'message' => 'logged out'));
+    return array(200, array(
+        'error' => 0,
+        'message' => 'logged out',
+        'type' => $principalType,
+        'user_id' => $userId,
+    ));
 }
