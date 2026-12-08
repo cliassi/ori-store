@@ -10,6 +10,31 @@ $post->UID = isset($_SESSION['UID']) ? $_SESSION['UID'] : null;
 
 // If products are posted, immediately create an order for the current session user and show invoice view
 if (!empty($post->product) && is_array($post->product)) {
+  ?>
+  <style>
+    .po-processing-overlay{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:24px;background:rgba(12,28,21,.58);backdrop-filter:blur(5px);opacity:1;visibility:visible;transition:opacity .3s ease,visibility .3s ease;}
+    .po-processing-overlay.is-complete{opacity:0;visibility:hidden;pointer-events:none;}
+    .po-processing-card{width:min(340px,100%);padding:30px 24px;border-radius:24px;background:#fff;text-align:center;box-shadow:0 24px 80px rgba(0,0,0,.2);}
+    .po-processing-spinner{width:58px;height:58px;margin:0 auto 18px;border:4px solid #dcfce7;border-top-color:#16a34a;border-radius:50%;animation:po-processing-spin .8s linear infinite;}
+    .po-processing-title{display:block;color:#172b24;font-size:18px;font-weight:800;}
+    .po-processing-detail{margin:8px 0 0;color:#718078;font-size:13px;line-height:1.5;}
+    @keyframes po-processing-spin{to{transform:rotate(360deg);}}
+    @media(prefers-reduced-motion:reduce){.po-processing-overlay{transition:none;}.po-processing-spinner{animation:none;}}
+  </style>
+  <div id="poProcessingOverlay" class="po-processing-overlay" role="status" aria-live="polite">
+    <div class="po-processing-card">
+      <div class="po-processing-spinner" aria-hidden="true"></div>
+      <strong class="po-processing-title">Placing your order</strong>
+      <p class="po-processing-detail">Please wait while we save the order and notify the team.</p>
+    </div>
+  </div>
+  <noscript><style>#poProcessingOverlay{display:none!important;}</style></noscript>
+  <?php
+  if (ob_get_level() > 0) {
+    @ob_flush();
+  }
+  flush();
+
   $customerId = isset($_SESSION['UID']) ? $_SESSION['UID'] : (isset($post->customer_id) ? $post->customer_id : null);
   $orderDate = isset($post->date) ? $post->date : today();
   $items = [];
@@ -92,12 +117,14 @@ if (!empty($post->product) && is_array($post->product)) {
   if (!empty($lineParts)) {
     $msg .= ' - ' . implode(', ', $lineParts);
   }
-    // notifyUsers($msg);
-  register_shutdown_function(function () use ($msg) {
-    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-    if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+  if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+  }
+  try {
     notifyUsers($msg);
-  });
+  } catch (Throwable $error) {
+    error_log('Customer order notification failed: ' . $error->getMessage());
+  }
   ?>
   <style>
     .po-container{max-width:720px;margin:0 auto;padding:10px 10px 40px;}
@@ -110,7 +137,8 @@ if (!empty($post->product) && is_array($post->product)) {
     .po-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:110px;margin-left:auto;}
     .po-total{font-weight:700;color:#0f172a;font-size:13px;}
     .po-qty-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid #e5e7eb;border-radius:9999px;padding:3px 8px;font-size:12px;color:#111827;}
-    .po-title{font-size:16px;font-weight:700;margin:0 0 6px;color:#0f172a;}
+    .po-title{font-size:16px;font-weight:700;margin:0 0 6px;color:#0f172a;animation:po-confirm-pop .55s cubic-bezier(.18,.89,.32,1.25) both;}
+    .po-success-copy{margin:0 0 16px;text-align:center;color:#718078;font-size:13px;line-height:1.5;}
     .po-meta{color:#6b7280;font-size:12px;margin-bottom:10px;}
     .po-grand{margin-top:10px;text-align:right;font-size:14px;color:#0f172a;}
     .po-actions{margin-top:12px;display:flex;gap:8px;justify-content:center;}
@@ -126,7 +154,14 @@ if (!empty($post->product) && is_array($post->product)) {
     .po-title svg{
       display: inline-block;
       margin-top: -8px;
+      transform-origin:center;
+      animation:po-check-pop .55s .12s cubic-bezier(.18,.89,.32,1.25) both;
     }
+    .po-confetti{position:fixed;pointer-events:none;z-index:10001;animation:po-confetti-burst 1.7s cubic-bezier(.12,.55,.35,1) forwards;}
+    @keyframes po-confirm-pop{from{opacity:0;transform:translateY(10px) scale(.92);}to{opacity:1;transform:translateY(0) scale(1);}}
+    @keyframes po-check-pop{from{transform:scale(0);}to{transform:scale(1);}}
+    @keyframes po-confetti-burst{0%{transform:translate(0,0) rotate(0);opacity:1;}65%{opacity:1;}100%{transform:translate(var(--x),var(--y)) rotate(var(--rotation));opacity:0;}}
+    @media(prefers-reduced-motion:reduce){.po-title,.po-title svg{animation:none;}.po-confetti{display:none;}}
   </style>
 
   <div class="po-container">
@@ -149,11 +184,12 @@ if (!empty($post->product) && is_array($post->product)) {
     display: block;">
   <div style="display:flex;align-items:center;gap:10px;">
 
-  <span>Order has been Confirmed <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" style="width:1.6em;height:1.6em;">
+  <span>Order Successful! <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" style="width:1.6em;height:1.6em;">
     <path fill="rgb(34, 181, 94)" d="M320 576C178.6 576 64 461.4 64 320C64 178.6 178.6 64 320 64C461.4 64 576 178.6 576 320C576 461.4 461.4 576 320 576zM438 209.7C427.3 201.9 412.3 204.3 404.5 215L285.1 379.2L233 327.1C223.6 317.7 208.4 317.7 199.1 327.1C189.8 336.5 189.7 351.7 199.1 361L271.1 433C276.1 438 282.9 440.5 289.9 440C296.9 439.5 303.3 435.9 307.4 430.2L443.3 243.2C451.1 232.5 448.7 217.5 438 209.7z"/>
   </svg></span>
   </div>
 </div>
+    <p class="po-success-copy">Thank you for your order. Your order has been placed successfully.</p>
     <!-- <div class="po-meta">Order date: <?php echo htmlspecialchars($orderDate); ?></div> -->
 
     <div class="po-row">
@@ -177,6 +213,38 @@ if (!empty($post->product) && is_array($post->product)) {
       <a class="po-btn-return" href="?page=home&uid=<?php print $_SESSION['UID']; ?>"><span style="display:inline-flex;align-items:center;line-height:0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" style="width:13px;height:13px;fill:currentColor"><path d="M255.545 8c-66.269.119-126.438 26.233-170.86 68.685L48.971 40.971C33.851 25.851 8 36.559 8 57.941V192c0 13.255 10.745 24 24 24h134.059c21.382 0 32.09-25.851 16.971-40.971l-41.75-41.75c30.864-28.899 70.801-44.907 113.23-45.273 92.398-.798 170.283 73.977 169.484 169.442C423.236 348.009 349.816 424 256 424c-41.127 0-79.997-14.678-110.63-41.556-4.743-4.161-11.906-3.908-16.368.553L89.34 422.659c-4.872 4.872-4.631 12.815.482 17.433C133.798 479.813 192.074 504 256 504c136.966 0 247.999-111.033 248-247.998C504.001 119.193 392.354 7.755 255.545 8z"/></svg></span><span>Return to Home</span></a>
     </div>
   </div>
+  <script>
+    (function(){
+      const overlay = document.getElementById('poProcessingOverlay');
+      if (overlay) {
+        overlay.classList.add('is-complete');
+        window.setTimeout(function(){ overlay.remove(); }, 350);
+      }
+
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const icon = document.querySelector('.po-title svg');
+      if (!icon) return;
+
+      const rect = icon.getBoundingClientRect();
+      const colors = ['#22c55e', '#fbbf24', '#f472b6', '#38bdf8', '#a78bfa', '#fb923c'];
+      for (let i = 0; i < 55; i++) {
+        const piece = document.createElement('span');
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 80 + Math.random() * 190;
+        piece.className = 'po-confetti';
+        piece.style.left = (rect.left + rect.width / 2) + 'px';
+        piece.style.top = (rect.top + rect.height / 2) + 'px';
+        piece.style.width = (4 + Math.random() * 5) + 'px';
+        piece.style.height = (7 + Math.random() * 7) + 'px';
+        piece.style.backgroundColor = colors[i % colors.length];
+        piece.style.setProperty('--x', (Math.cos(angle) * distance) + 'px');
+        piece.style.setProperty('--y', (Math.sin(angle) * distance + 70) + 'px');
+        piece.style.setProperty('--rotation', (Math.random() * 900 - 450) + 'deg');
+        document.body.appendChild(piece);
+        window.setTimeout(function(){ piece.remove(); }, 1800);
+      }
+    })();
+  </script>
   <?php
   return; // stop legacy form from rendering
 }

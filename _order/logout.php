@@ -79,12 +79,18 @@ try {
 
     $logoutSql = $userType === 'c'
         ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-        : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+        : 'UPDATE sys_user SET u_loggedin = EXISTS ('
+            . "SELECT 1 FROM push_client WHERE `type` = 'a' AND id = ?"
+            . '), u_last_logout_time = NOW() WHERE id = ?';
     $statement = $c->prepare($logoutSql);
     if (!$statement) {
         throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
     }
-    $statement->bind_param('i', $userId);
+    if ($userType === 'c') {
+        $statement->bind_param('i', $userId);
+    } else {
+        $statement->bind_param('ii', $userId, $userId);
+    }
     if (!$statement->execute()) {
         throw new RuntimeException('Could not update user logout time: ' . $statement->error);
     }

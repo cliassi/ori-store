@@ -74,6 +74,10 @@ if ($action === 'logout') {
   exit;
 }
 
+if ($action === 'invoice' && !empty($post->product)) {
+  header('X-Accel-Buffering: no');
+}
+
 // var_dump(UID) ;
 require_once 'pages/_main.php';
 

@@ -49,6 +49,14 @@ if (isset($post->product) && is_array($post->product)) {
   .po-back .po-back-arrow{font-size:18px;line-height:0;}
   .scrollbar-hide::-webkit-scrollbar{display:none}
   .scrollbar-hide{-ms-overflow-style:none;scrollbar-width:none}
+  .po-processing-overlay{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:24px;background:rgba(12,28,21,.58);backdrop-filter:blur(5px);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s ease,visibility .25s ease;}
+  .po-processing-overlay.is-visible{opacity:1;visibility:visible;pointer-events:auto;}
+  .po-processing-card{width:min(340px,100%);padding:30px 24px;border-radius:24px;background:#fff;text-align:center;box-shadow:0 24px 80px rgba(0,0,0,.2);}
+  .po-processing-spinner{width:58px;height:58px;margin:0 auto 18px;border:4px solid #dcfce7;border-top-color:#16a34a;border-radius:50%;animation:po-processing-spin .8s linear infinite;}
+  .po-processing-title{display:block;color:#172b24;font-size:18px;font-weight:800;}
+  .po-processing-detail{margin:8px 0 0;color:#718078;font-size:13px;line-height:1.5;}
+  @keyframes po-processing-spin{to{transform:rotate(360deg);}}
+  @media(prefers-reduced-motion:reduce){.po-processing-overlay{transition:none;}.po-processing-spinner{animation:none;}}
 </style>
 
 <div class="po-container">
@@ -115,6 +123,13 @@ if (isset($post->product) && is_array($post->product)) {
       </div>
     </div>
   </form>
+  <div id="poProcessingOverlay" class="po-processing-overlay" aria-hidden="true">
+    <div class="po-processing-card" role="status" aria-live="polite">
+      <div class="po-processing-spinner" aria-hidden="true"></div>
+      <strong class="po-processing-title">Placing your order</strong>
+      <p class="po-processing-detail">Please wait while we confirm everything.</p>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -195,3 +210,29 @@ if (isset($post->product) && is_array($post->product)) {
   })();
 </script>
 
+<script>
+  (function(){
+    const form = document.getElementById('placeOrderForm');
+    const overlay = document.getElementById('poProcessingOverlay');
+    let submitting = false;
+
+    if (!form || !overlay) return;
+
+    form.addEventListener('submit', function(event){
+      if (submitting) {
+        event.preventDefault();
+        return;
+      }
+
+      submitting = true;
+      overlay.classList.add('is-visible');
+      overlay.setAttribute('aria-hidden', 'false');
+    });
+
+    window.addEventListener('pageshow', function(){
+      submitting = false;
+      overlay.classList.remove('is-visible');
+      overlay.setAttribute('aria-hidden', 'true');
+    });
+  })();
+</script>
