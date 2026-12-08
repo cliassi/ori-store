@@ -99,6 +99,7 @@ if (isset($_POST['upload_photo'])) {
 }
 
 $photo = !empty($cust->image) ? getImageOrPlaceholder($cust->image, $cust->contact) : '';
+$logoutUrl = '?page=logout&type=c&id=' . $uid;
 ?>
 <style>
   .blob-shape{border-bottom-left-radius:24px;border-bottom-right-radius:24px;position:relative;overflow:hidden}
@@ -227,3 +228,48 @@ window.handleImagePicker = function (imageData) {
     </dl>
   </div>
 </div>
+
+<div class="max-w-sm mx-auto px-4 mb-8">
+  <button
+    id="customer-logout-button"
+    type="button"
+    data-logout-url="<?php echo htmlspecialchars($logoutUrl, ENT_QUOTES, 'UTF-8'); ?>"
+    class="flex w-full items-center justify-center gap-2 rounded-2xl border border-red-100 bg-white px-4 py-3 font-semibold text-red-700 shadow-sm transition hover:bg-red-50 active:scale-[.99]"
+  >
+    <span class="material-symbols-outlined" aria-hidden="true">logout</span>
+    Logout
+  </button>
+</div>
+
+<script>
+(function () {
+  const button = document.getElementById('customer-logout-button');
+  if (!button) return;
+
+  button.addEventListener('click', function () {
+    const logoutUrl = button.getAttribute('data-logout-url');
+    const redirectToLogout = function () {
+      window.location.assign(logoutUrl);
+    };
+
+    if (typeof window.Swal === 'undefined') {
+      if (window.confirm('Are you sure you want to log out?')) redirectToLogout();
+      return;
+    }
+
+    window.Swal.fire({
+      title: 'Log out?',
+      text: 'You will be signed out of this device.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Log out',
+      cancelButtonText: 'Cancel',
+      confirmButtonColor: '#b42318',
+      reverseButtons: true,
+      focusCancel: true
+    }).then(function (result) {
+      if (result.isConfirmed) redirectToLogout();
+    });
+  });
+})();
+</script>

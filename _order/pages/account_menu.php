@@ -14,7 +14,6 @@ $groups = [];
 foreach ($items as $it) {
   $groups[$it['group']][] = $it;
 }
-$logoutUrl = '?page=logout&type=c&id=' . (int) UID;
 ?>
 <style>
   .view-all-page { background: #f2f2f2; min-height: 100vh; }
@@ -98,21 +97,6 @@ $logoutUrl = '?page=logout&type=c&id=' . (int) UID;
     line-height: 1.25;
     color: #222;
   }
-  .view-all-logout {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: #fff;
-    border-radius: 16px;
-    padding: 16px;
-    color: #b42318;
-    font-size: 14px;
-    font-weight: 700;
-    text-decoration: none;
-  }
-  .view-all-logout .material-symbols-outlined {
-    font-size: 22px;
-  }
   #viewAllSearchWrap {
     display: none;
     padding: 0 16px 12px;
@@ -163,10 +147,6 @@ $logoutUrl = '?page=logout&type=c&id=' . (int) UID;
         </div>
       </section>
     <?php $gi++; endforeach; ?>
-    <a class="view-all-logout" href="<?php echo htmlspecialchars($logoutUrl, ENT_QUOTES, 'UTF-8'); ?>">
-      <span class="material-symbols-outlined" aria-hidden="true">logout</span>
-      Logout
-    </a>
   </div>
 </div>
 
