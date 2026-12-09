@@ -93,37 +93,33 @@ if (isset($post->email) && is_string($post->email) && isset($post->password) && 
   //die($url);
   $user = _checkLogin($post->email, md5($post->password));
   if ($user) {
-    if ((int) $user->u_loggedin === 1) {
-      $msg = 'This user is already logged in on another device. Log out there first.';
-    } else {
-      try {
-        if ((int) $user->totp_enabled === 1) {
-          if (!session_regenerate_id(true)) {
-            throw new RuntimeException('Session renewal failed.');
-          }
-          $pending = array(
-            'user_id' => (int) $user->id,
-            'username' => $user->u_username,
-            'stage' => !empty($user->totp_configured) ? 'verify' : 'enroll',
-            'expires' => time() + 600,
-            'attempts' => 0,
-            'rendered' => false,
-            'csrf' => bin2hex(totp_random_bytes(32)),
-            'return_to' => $url
-          );
-          if ($pending['stage'] === 'enroll') {
-            $pending['secret'] = totp_generate_secret();
-          }
-          $_SESSION[$pendingKey] = $pending;
-          unset($_SESSION[APP . '_id'], $_SESSION[APP . '_role'], $_SESSION[APP . '_rolecode'], $_SESSION[APP . '_role_name'], $_SESSION[APP . '_fullname'], $_SESSION[APP . '_pin'], $_SESSION[APP . '_totp_verified'], $_SESSION[APP . '_totp_verified_user']);
-          _redirectTotpLogin();
-        } elseif (!_completeTotpLogin($user->id, $url, 0)) {
-          $msg = 'Your account is not available or is already logged in. Please log out there first.';
+    try {
+      if ((int) $user->totp_enabled === 1) {
+        if (!session_regenerate_id(true)) {
+          throw new RuntimeException('Session renewal failed.');
         }
-      } catch (Throwable $error) {
-        unset($_SESSION[$pendingKey]);
-        $msg = 'Authenticator setup is unavailable. Please contact an administrator.';
+        $pending = array(
+          'user_id' => (int) $user->id,
+          'username' => $user->u_username,
+          'stage' => !empty($user->totp_configured) ? 'verify' : 'enroll',
+          'expires' => time() + 600,
+          'attempts' => 0,
+          'rendered' => false,
+          'csrf' => bin2hex(totp_random_bytes(32)),
+          'return_to' => $url
+        );
+        if ($pending['stage'] === 'enroll') {
+          $pending['secret'] = totp_generate_secret();
+        }
+        $_SESSION[$pendingKey] = $pending;
+        unset($_SESSION[APP . '_id'], $_SESSION[APP . '_role'], $_SESSION[APP . '_rolecode'], $_SESSION[APP . '_role_name'], $_SESSION[APP . '_fullname'], $_SESSION[APP . '_pin'], $_SESSION[APP . '_totp_verified'], $_SESSION[APP . '_totp_verified_user']);
+        _redirectTotpLogin();
+      } elseif (!_completeTotpLogin($user->id, $url, 0)) {
+        $msg = 'Your account is not available. Please sign in again.';
       }
+    } catch (Throwable $error) {
+      unset($_SESSION[$pendingKey]);
+      $msg = 'Authenticator setup is unavailable. Please contact an administrator.';
     }
   } else {
     $msg = 'Failed to login! Please retry with right credentials...';
@@ -290,7 +286,7 @@ endif;
 function _checkLogin($username, $password)
 {
   global $c;
-  $stmt = $c->prepare("SELECT u.id, u.u_username, u.u_fullname, u.u_pin, u.u_loggedin, r.id AS role, r.r_name AS role_name, r.code, COALESCE(u.totp_enabled, 0) AS totp_enabled, (u.u_totp_secret IS NOT NULL AND u.u_totp_secret <> '') AS totp_configured FROM sys_role r, sys_user_role ur, sys_user u WHERE u.u_username = ? AND u.u_password = ? AND r.id = ur.ur_role_id AND u.id = ur.ur_user_id AND u.u_status = 1 AND r.r_active = 1 LIMIT 1");
+  $stmt = $c->prepare("SELECT u.id, u.u_username, u.u_fullname, u.u_pin, r.id AS role, r.r_name AS role_name, r.code, COALESCE(u.totp_enabled, 0) AS totp_enabled, (u.u_totp_secret IS NOT NULL AND u.u_totp_secret <> '') AS totp_configured FROM sys_role r, sys_user_role ur, sys_user u WHERE u.u_username = ? AND u.u_password = ? AND r.id = ur.ur_role_id AND u.id = ur.ur_user_id AND u.u_status = 1 AND r.r_active = 1 LIMIT 1");
   if (!$stmt) {
     error_log('Login lookup prepare failed (' . $c->errno . '): ' . $c->error);
     return false;
@@ -396,21 +392,6 @@ function _completeTotpLogin($userId, $returnTo, $expectedTotpEnabled)
   if (!$user || !session_regenerate_id(true)) {
     return false;
   }
-  $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
-  $update = $c->prepare(
-    "UPDATE sys_user
-     SET u_last_login_time = NOW(), u_loggedin = 1, u_last_ip = ?, u_failed_attempt = 0
-     WHERE id = ? AND u_status = 1 AND u_loggedin = 0"
-  );
-  if (!$update) {
-    return false;
-  }
-  $update->bind_param('si', $ip, $userId);
-  $claimed = $update->execute() && $update->affected_rows === 1;
-  $update->close();
-  if (!$claimed) {
-    return false;
-  }
   unset($_SESSION[APP . '_totp_pending']);
   $_SESSION[APP . '_id'] = $user->id;
   $_SESSION[APP . '_role'] = $user->role;
@@ -426,6 +407,13 @@ function _completeTotpLogin($userId, $returnTo, $expectedTotpEnabled)
   $_SESSION['branch_id'] = $branch->id;
   $_SESSION['branch_name'] = $branch->name;
   $_SESSION[APP . '_branch'] = $branch->id;
+  $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
+  $update = $c->prepare("UPDATE sys_user SET u_last_login_time = NOW(), u_loggedin = 1, u_last_ip = ?, u_failed_attempt = 0 WHERE id = ?");
+  if ($update) {
+    $update->bind_param('si', $ip, $userId);
+    $update->execute();
+    $update->close();
+  }
   if ($user->code === 'carwashstaff') {
     redir("?page=18");
   } else {
