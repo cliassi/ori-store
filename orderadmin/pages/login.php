@@ -70,7 +70,8 @@ function orderadminAuthCreateSession(
             $claimSql = 'UPDATE sys_user
                SET last_login = NOW(), last_ip = ?, last_device = ?,
                    u_last_login_time = NOW()
-               WHERE id = ? AND u_status = 1 AND last_login IS NULL';
+               WHERE id = ? AND u_status = 1
+                 AND (last_login IS NULL OR last_device = ?)';
         } else {
             $claimSql = 'UPDATE sys_user
                SET u_loggedin = 1, u_last_login_time = NOW()
@@ -82,7 +83,7 @@ function orderadminAuthCreateSession(
             throw new RuntimeException('Could not prepare login claim.');
         }
         if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
-            $claim->bind_param('ssi', $ipAddress, $deviceId, $userId);
+            $claim->bind_param('ssis', $ipAddress, $deviceId, $userId, $deviceId);
         } else {
             $claim->bind_param('i', $userId);
         }
@@ -94,8 +95,39 @@ function orderadminAuthCreateSession(
             throw new RuntimeException('Could not claim account login: ' . $claimError);
         }
         if ($affectedRows < 1) {
-            orderadminAuthDeleteLoginToken($connection, $userId, $token);
-            return array(409, null);
+            $sameDeviceSession = false;
+            if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+                $check = $connection->prepare(
+                    'SELECT id FROM sys_user WHERE id = ? AND u_status = 1 '
+                    . 'AND last_login IS NOT NULL AND last_device = ? LIMIT 1'
+                );
+                if ($check) {
+                    $check->bind_param('is', $userId, $deviceId);
+                    $check->execute();
+                    $result = $check->get_result();
+                    $sameDeviceSession = $result && $result->fetch_assoc();
+                    $check->close();
+                }
+            }
+            if (!$sameDeviceSession) {
+                orderadminAuthDeleteLoginToken($connection, $userId, $token);
+                return array(409, null);
+            }
+        }
+
+        if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+            $revoke = $connection->prepare(
+                "DELETE FROM sys_token WHERE user_id = ? AND principal_type = 'a' AND token <> ?"
+            );
+            if ($revoke) {
+                $revoke->bind_param('is', $userId, $token);
+                if (!$revoke->execute()) {
+                    error_log('Older admin login token revocation failed: ' . $revoke->error);
+                }
+                $revoke->close();
+            } else {
+                error_log('Older admin login token revocation prepare failed: ' . $connection->error);
+            }
         }
     } catch (Throwable $error) {
         error_log('Orderadmin login session creation failed: ' . $error->getMessage());
