@@ -1,6 +1,101 @@
 <?php
 $totpResetMessage = '';
 $totpResetCsrfKey = APP . '_totp_reset_csrf';
+$mobileLogoutMessage = '';
+$mobileLogoutCsrfKey = APP . '_mobile_logout_csrf';
+$mobileLogoutFlashKey = APP . '_mobile_logout_flash';
+
+if (isset($_SESSION[$mobileLogoutFlashKey])) {
+	$mobileLogoutMessage = (string) $_SESSION[$mobileLogoutFlashKey];
+	unset($_SESSION[$mobileLogoutFlashKey]);
+}
+
+if ((int) uid() === 1 && !isset($_SESSION[$mobileLogoutCsrfKey])) {
+	try {
+		$_SESSION[$mobileLogoutCsrfKey] = bin2hex(random_bytes(32));
+	} catch (Throwable $error) {
+		$_SESSION[$mobileLogoutCsrfKey] = '';
+	}
+}
+
+if ((int) uid() === 1 && isset($post->mobile_logout_user)) {
+	if (
+		!isset($post->mobile_logout_csrf, $_SESSION[$mobileLogoutCsrfKey])
+		|| $_SESSION[$mobileLogoutCsrfKey] === ''
+		|| !hash_equals($_SESSION[$mobileLogoutCsrfKey], (string) $post->mobile_logout_csrf)
+	) {
+		$mobileLogoutMessage = 'Mobile logout request rejected. Refresh the page and try again.';
+	} else {
+		$targetUserId = filter_var(
+			$post->mobile_logout_user,
+			FILTER_VALIDATE_INT,
+			array('options' => array('min_range' => 2))
+		);
+		if ($targetUserId === false) {
+			$mobileLogoutMessage = 'Invalid user selected.';
+		} else {
+			global $c;
+			$exists = $c->prepare('SELECT id FROM sys_user WHERE id = ? AND id > 1 LIMIT 1');
+			if (!$exists) {
+				error_log('Admin mobile logout user lookup prepare failed: ' . $c->error);
+				$mobileLogoutMessage = 'Mobile logout is unavailable.';
+			} else {
+				$exists->bind_param('i', $targetUserId);
+				$found = $exists->execute();
+				$userResult = $found ? $exists->get_result() : false;
+				$targetExists = $userResult ? $userResult->fetch_assoc() : false;
+				$exists->close();
+
+				if (!$found || !$targetExists) {
+					$mobileLogoutMessage = 'User not found.';
+				} else {
+					$revoke = $c->prepare(
+						"DELETE FROM sys_token WHERE user_id = ? AND principal_type = 'a'"
+					);
+					$release = $c->prepare(
+						'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() WHERE id = ?'
+					);
+					if (!$revoke || !$release) {
+						error_log('Admin mobile logout prepare failed: ' . $c->error);
+						if ($revoke) {
+							$revoke->close();
+						}
+						if ($release) {
+							$release->close();
+						}
+						$mobileLogoutMessage = 'Mobile logout is unavailable.';
+					} else {
+						$revoke->bind_param('i', $targetUserId);
+						$revoked = $revoke->execute();
+						if (!$revoked) {
+							error_log('Admin mobile token revocation failed: ' . $revoke->error);
+						}
+						$revoke->close();
+
+						$release->bind_param('i', $targetUserId);
+						$released = $revoked && $release->execute();
+						if (!$released) {
+							error_log('Admin mobile lock release failed: ' . $release->error);
+						}
+						$release->close();
+						$mobileLogoutMessage = $released
+							? 'User mobile session logged out.'
+							: 'Mobile logout could not be completed.';
+					}
+				}
+			}
+		}
+	}
+
+	try {
+		$_SESSION[$mobileLogoutCsrfKey] = bin2hex(random_bytes(32));
+	} catch (Throwable $error) {
+		$_SESSION[$mobileLogoutCsrfKey] = '';
+	}
+	$_SESSION[$mobileLogoutFlashKey] = $mobileLogoutMessage;
+	redir('/store/user');
+}
+
 if ((int) uid() === 1 && isset($post->totp_reset)) {
 	if (!isset($post->totp_reset_csrf, $_SESSION[$totpResetCsrfKey]) || $_SESSION[$totpResetCsrfKey] === '' || !hash_equals($_SESSION[$totpResetCsrfKey], (string) $post->totp_reset_csrf)) {
 		$totpResetMessage = 'Authenticator reset request rejected. Refresh the page and try again.';
@@ -93,7 +188,7 @@ $users = select("u.*, GROUP_CONCAT(r_name SEPARATOR ', ') AS roles", "sys_user u
 print "<table class='table table-bordered table-striped' width='100%'>";
 //<th>Owner</th><th>Logged In?</th><th>Email</th>
 print "<thead>
-	<th>Sl.</th><th>Name</th><th style='width: 50px;'>Entry</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>User Since</th><th>Status</th><th>Last IP</th><th>Last Login Time</th><th>Authenticator</th><th>" . options2('user', '', array('add')) . "</th>
+	<th>Sl.</th><th>Name</th><th style='width: 50px;'>Entry</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>User Since</th><th>Status</th><th>Last IP</th><th>Last Login Time</th><th>Mobile Session</th><th>Authenticator</th><th>" . options2('user', '', array('add')) . "</th>
 	</thead>";
 print "<tbody>";
 $i = 1;
@@ -129,6 +224,20 @@ while ($user = mysqli_fetch_object($users)) {
 	print "<td>$user->u_last_ip</td>";
 	// print "<td>$user->u_loggedin</td>";
 	print "<td>$user->u_last_login_time</td>";
+	print "<td>";
+	if (!empty($user->last_login)) {
+		print htmlspecialchars((string) $user->last_login, ENT_QUOTES, 'UTF-8');
+		if ((int) uid() === 1) {
+			print "<form method='post' onsubmit=\"return confirm('Log this user out of the mobile app?');\">
+				<input type='hidden' name='mobile_logout_user' value='" . (int) $user->id . "' />
+				<input type='hidden' name='mobile_logout_csrf' value='" . htmlspecialchars($_SESSION[$mobileLogoutCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
+				<button type='submit' class='btn btn-warning btn-sm'>Log out mobile</button>
+			</form>";
+		}
+	} else {
+		print "Not logged in";
+	}
+	print "</td>";
 	print "<td>" . ((int) $user->totp_enabled === 1 ? (!empty($user->u_totp_secret) ? 'Required - enrolled' : 'Required - enrollment needed') : 'Disabled');
 	if ((int) uid() === 1 && (int) $user->totp_enabled === 1 && !empty($user->u_totp_secret)) {
 		print "<form method='post' onsubmit=\"return confirm('Reset this user\\'s authenticator? They must enroll again at next sign-in.');\">
@@ -144,10 +253,13 @@ while ($user = mysqli_fetch_object($users)) {
 	$i++;
 }
 print "</tbody>";
-print "<tfoot><tr><th colspan='14'>" . options2('', '', array('add')) . "</th></tr></tfoot>";
+print "<tfoot><tr><th colspan='15'>" . options2('', '', array('add')) . "</th></tr></tfoot>";
 print "</table><br /><br />";
 if ($totpResetMessage !== '') {
 	print "<p class='text-center'>" . htmlspecialchars($totpResetMessage, ENT_QUOTES, 'UTF-8') . "</p>";
+}
+if ($mobileLogoutMessage !== '') {
+	print "<p class='text-center'>" . htmlspecialchars($mobileLogoutMessage, ENT_QUOTES, 'UTF-8') . "</p>";
 }
 ?>
 

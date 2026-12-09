@@ -362,6 +362,71 @@ function orderadminAuthCheckCustomerSession($connection)
     return array(200, array('error' => 0, 'active' => true));
 }
 
+function orderadminAuthCheckMobileSession($connection, $get)
+{
+    if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'GET') {
+        return array(405, array('error' => 1, 'active' => false, 'message' => 'GET required'));
+    }
+
+    $token = orderadminAuthGetBearerToken();
+    if ($token === null) {
+        return array(401, array('error' => 1, 'active' => false, 'message' => 'Invalid session'));
+    }
+
+    $userType = is_object($get) && isset($get->type) && is_string($get->type)
+        ? trim($get->type)
+        : '';
+    if (!in_array($userType, array('a', 'c'), true)) {
+        return array(400, array('error' => 1, 'active' => false, 'message' => 'User type required'));
+    }
+
+    if ($userType === 'c') {
+        $sql = "SELECT c.id
+                FROM sys_token t
+                INNER JOIN customer c ON c.id = t.user_id
+                WHERE t.token = ?
+                  AND (t.principal_type = 'c' OR t.principal_type IS NULL)
+                  AND c.can_login = 1
+                  AND c.login_time IS NOT NULL
+                  AND c.logout_time IS NULL
+                LIMIT 1";
+    } else {
+        $sql = "SELECT u.id
+                FROM sys_token t
+                INNER JOIN sys_user u ON u.id = t.user_id
+                WHERE t.token = ?
+                  AND t.principal_type = 'a'
+                  AND u.u_status = 1
+                  AND u.last_login IS NOT NULL
+                  AND u.last_device IS NOT NULL
+                LIMIT 1";
+    }
+
+    try {
+        $check = $connection->prepare($sql);
+        if (!$check) {
+            return array(500, array('error' => 1, 'active' => false, 'message' => 'Session check unavailable'));
+        }
+        $check->bind_param('s', $token);
+        if (!$check->execute()) {
+            $check->close();
+            return array(500, array('error' => 1, 'active' => false, 'message' => 'Session check unavailable'));
+        }
+        $result = $check->get_result();
+        $session = $result ? $result->fetch_assoc() : false;
+        $check->close();
+    } catch (Throwable $error) {
+        error_log('Mobile session check failed: ' . $error->getMessage());
+        return array(500, array('error' => 1, 'active' => false, 'message' => 'Session check unavailable'));
+    }
+
+    if (!$session) {
+        return array(401, array('error' => 1, 'active' => false, 'message' => 'Session is no longer active'));
+    }
+
+    return array(200, array('error' => 0, 'active' => true));
+}
+
 function orderadminAuthLogout($connection, $input, $post)
 {
     if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -381,8 +446,8 @@ function orderadminAuthLogout($connection, $input, $post)
         $deviceUuid = orderadminAuthRequestValue($input, $post, 'device_id');
     }
     $deviceUuid = is_string($deviceUuid) ? trim($deviceUuid) : '';
-    if ($deviceUuid === '' || strlen($deviceUuid) > 64) {
-        return array(400, array('error' => 1, 'message' => 'Device UUID required'));
+    if (strlen($deviceUuid) > 64) {
+        return array(400, array('error' => 1, 'message' => 'Invalid device UUID'));
     }
     $lastDevice = orderadminAuthRequestValue($input, $post, 'last_device');
     $lastDevice = is_string($lastDevice) ? trim($lastDevice) : '';
@@ -473,24 +538,52 @@ function orderadminAuthLogout($connection, $input, $post)
     if (!in_array($principalType, array('a', 'c'), true)) {
         return array(400, array('error' => 1, 'message' => 'User type required'));
     }
+    if ($principalType === 'c' && $deviceUuid === '') {
+        return array(400, array('error' => 1, 'message' => 'Device UUID required'));
+    }
+    if ($principalType === 'a' && $lastDevice === '') {
+        return array(400, array('error' => 1, 'message' => 'Admin device ID required'));
+    }
 
     try {
-        $removeDeviceSql = $principalType === 'c'
-            ? 'DELETE FROM push_client WHERE `type` = ? AND id = ?'
-            : 'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?';
-        $removeDevice = $connection->prepare($removeDeviceSql);
-        if (!$removeDevice) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        if ($principalType === 'a') {
+            $activeCheck = $connection->prepare(
+                'SELECT last_device FROM sys_user '
+                . 'WHERE id = ? AND u_status = 1 AND last_login IS NOT NULL LIMIT 1'
+            );
+            if (!$activeCheck) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            $activeCheck->bind_param('i', $userId);
+            if (!$activeCheck->execute()) {
+                $activeCheck->close();
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            $result = $activeCheck->get_result();
+            $activeSession = $result ? $result->fetch_assoc() : false;
+            $activeCheck->close();
+            if (
+                !$activeSession
+                || !is_string($activeSession['last_device'])
+                || !hash_equals($activeSession['last_device'], $lastDevice)
+            ) {
+                return array(403, array('error' => 1, 'message' => 'Admin device session mismatch'));
+            }
         }
-        if ($principalType === 'c') {
-            $removeDevice->bind_param('si', $principalType, $userId);
-        } else {
+
+        if ($deviceUuid !== '') {
+            $removeDevice = $connection->prepare(
+                'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+            );
+            if (!$removeDevice) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
             $removeDevice->bind_param('sis', $principalType, $userId, $deviceUuid);
-        }
-        $deviceRemoved = $removeDevice->execute();
-        $removeDevice->close();
-        if (!$deviceRemoved) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            $deviceRemoved = $removeDevice->execute();
+            $removeDevice->close();
+            if (!$deviceRemoved) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
         }
 
         if ($principalType === 'c') {
@@ -511,8 +604,9 @@ function orderadminAuthLogout($connection, $input, $post)
             $status->bind_param('i', $userId);
         }
         $updated = $status->execute();
+        $affectedRows = $status->affected_rows;
         $status->close();
-        if (!$updated) {
+        if (!$updated || ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1)) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
 

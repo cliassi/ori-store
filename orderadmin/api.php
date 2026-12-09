@@ -127,10 +127,10 @@ function orderadminAppendAdminLoginAudit($statusCode, array $response)
   }
 }
 
-$actions = ['home', 'products', 'product', 'products_variances', 'variance_detail', 'checkpin', 'login', 'push-login', 'customer-session', 'logout'];
+$actions = ['home', 'products', 'product', 'products_variances', 'variance_detail', 'checkpin', 'login', 'push-login', 'customer-session', 'mobile-session', 'logout'];
 $action = isset($get->action) ? $get->action : 'home';
 $response = [];
-if ($action === 'login' || $action === 'push-login' || $action === 'customer-session' || $action === 'logout') {
+if ($action === 'login' || $action === 'push-login' || $action === 'customer-session' || $action === 'mobile-session' || $action === 'logout') {
   header('Content-Type: application/json; charset=utf-8');
   header('Cache-Control: no-store');
 }
@@ -250,6 +250,12 @@ if (in_array($action, $actions)) {
 
     case 'customer-session': {
       list($statusCode, $response) = orderadminAuthCheckCustomerSession($c);
+      http_response_code($statusCode);
+    }
+      break;
+
+    case 'mobile-session': {
+      list($statusCode, $response) = orderadminAuthCheckMobileSession($c, $get);
       http_response_code($statusCode);
     }
       break;
