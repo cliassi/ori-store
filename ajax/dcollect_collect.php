@@ -1105,6 +1105,7 @@ if (isset($post->deliver) || isset($_POST['deliver'])) {
   }
   $deliveryStaffSql = mysqli_real_escape_string($c, $deliveryStaff);
   $selectedItems = (isset($post_data['iid']) && is_array($post_data['iid'])) ? array_keys($post_data['iid']) : [];
+  $deliveredIids = [];
 
   foreach ($selectedItems as $iid) {
     $iid = (int) $iid;
@@ -1118,6 +1119,15 @@ if (isset($post->deliver) || isset($_POST['deliver'])) {
 
     update("invoice_item", "delivered=quantity, delivered_by=" . uid() . ", delivered_at=NOW(), delivery_staff='$deliveryStaffSql', collected_at=IFNULL(collected_at, NOW()), collected_by=IFNULL(collected_by, " . uid() . ")", "id=$iid");
     insert("invoice_item_delviery", "`invoice_item_id`, `quantity`, `delivered_by`, delivery_staff", "$iid, $remainingQty, " . uid() . ",'$deliveryStaffSql'");
+    $deliveredIids[] = $iid;
+  }
+
+  if ($deliveredIids) {
+    sendPushToAssignedDeliveryStaffForInvoiceItems(
+      $deliveredIids,
+      'The items assigned to you have been delivered.',
+      'Delivery Completed'
+    );
   }
 
   // If it's an AJAX request, return success message

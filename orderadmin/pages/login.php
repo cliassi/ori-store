@@ -49,10 +49,14 @@ function orderadminAuthCreateSession(
             'INSERT INTO sys_token (user_id, principal_type, token) VALUES (?, ?, ?)'
         );
         if (!$insert) {
+            error_log('Orderadmin login token prepare failed: ' . $connection->error);
             return array(500, null);
         }
         $insert->bind_param('iss', $userId, $principalType, $token);
         $saved = $insert->execute();
+        if (!$saved) {
+            error_log('Orderadmin login token insert failed: ' . $insert->error);
+        }
         $insert->close();
         if (!$saved) {
             return array(500, null);
@@ -74,6 +78,7 @@ function orderadminAuthCreateSession(
         }
         $claim = $connection->prepare($claimSql);
         if (!$claim) {
+            error_log('Orderadmin login claim prepare failed: ' . $connection->error);
             throw new RuntimeException('Could not prepare login claim.');
         }
         if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
@@ -83,15 +88,17 @@ function orderadminAuthCreateSession(
         }
         $claimed = $claim->execute();
         $affectedRows = $claim->affected_rows;
+        $claimError = $claim->error;
         $claim->close();
         if (!$claimed) {
-            throw new RuntimeException('Could not claim account login.');
+            throw new RuntimeException('Could not claim account login: ' . $claimError);
         }
         if ($affectedRows < 1) {
             orderadminAuthDeleteLoginToken($connection, $userId, $token);
             return array(409, null);
         }
     } catch (Throwable $error) {
+        error_log('Orderadmin login session creation failed: ' . $error->getMessage());
         orderadminAuthDeleteLoginToken($connection, $userId, $token);
         return array(500, null);
     }
@@ -146,10 +153,12 @@ function orderadminAuthLogin($connection, $input, $post)
     try {
         $lookup = $connection->prepare($query);
         if (!$lookup) {
+            error_log('Orderadmin login lookup prepare failed: ' . $connection->error);
             return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
         }
         $lookup->bind_param('s', $pin);
         if (!$lookup->execute()) {
+            error_log('Orderadmin login lookup failed: ' . $lookup->error);
             $lookup->close();
             return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
         }
@@ -158,6 +167,7 @@ function orderadminAuthLogin($connection, $input, $post)
         $user = $result ? $result->fetch_assoc() : false;
         $lookup->close();
     } catch (Throwable $error) {
+        error_log('Orderadmin login lookup error: ' . $error->getMessage());
         return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
     }
 

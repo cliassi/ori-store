@@ -197,6 +197,63 @@ function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery 
     }
 }
 
+function sendPushToAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $message, $title = "ORI : Delivery Update")
+{
+    $invoiceItemIds = array_values(array_unique(array_filter(
+        array_map('intval', (array) $invoiceItemIds),
+        function ($id) {
+            return $id > 0;
+        }
+    )));
+    if (!$invoiceItemIds) {
+        return 0;
+    }
+
+    try {
+        $placeholders = implode(',', array_fill(0, count($invoiceItemIds), '?'));
+        $staffRows = R::getAll(
+            "SELECT DISTINCT
+                ii.assigned_to AS staff_name,
+                (
+                    SELECT ss.user_id
+                    FROM staff_salary ss
+                    WHERE ss.category = 'Delivery Staff'
+                      AND ss.name = TRIM(ii.assigned_to)
+                      AND ss.user_id IS NOT NULL
+                    ORDER BY ss.id DESC
+                    LIMIT 1
+                ) AS user_id
+             FROM invoice_item ii
+             WHERE ii.id IN ($placeholders)
+               AND ii.assigned_to IS NOT NULL
+               AND TRIM(ii.assigned_to) <> ''",
+            $invoiceItemIds
+        );
+
+        $sent = 0;
+        $notifiedUserIds = [];
+        foreach ($staffRows as $staffRow) {
+            $userId = (int) $staffRow['user_id'];
+            if ($userId <= 0) {
+                error_log("No app user is linked to assigned delivery staff '{$staffRow['staff_name']}'.");
+                continue;
+            }
+            if (isset($notifiedUserIds[$userId])) {
+                continue;
+            }
+            $notifiedUserIds[$userId] = true;
+
+            if (sendPushToUser($userId, $message, $title) !== false) {
+                $sent++;
+            }
+        }
+        return $sent;
+    } catch (Throwable $error) {
+        error_log('Could not notify assigned delivery staff: ' . $error->getMessage());
+        return false;
+    }
+}
+
 function sendCustomerPushForInvoiceItems($invoiceItemIds, $message, $title = "ORI : Order Update")
 {
     $invoiceItemIds = array_values(array_unique(array_filter(

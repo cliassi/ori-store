@@ -209,6 +209,11 @@ if (isset($post->collect)) {
         'Your items have been collected and are out for delivery.',
         'Out for Delivery'
       );
+      orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
+        $selectedIids,
+        'The items assigned to you have been collected and are out for delivery.',
+        'Items Collected'
+      );
     }
     // redir(ROOT . "/dcollect_collect");
     // redir(ROOT . "/dcollect_delivery");
@@ -385,6 +390,7 @@ if (isset($post->collect)) {
 
     if (isset($post->deliver)) {
       // dd($post);
+      $deliveredIids = [];
       foreach ($post->iid as $key => $val) {
         $iid = (int)$key;
         if ($iid <= 0) continue;
@@ -401,6 +407,15 @@ if (isset($post->collect)) {
         $deliveryStaffSql = mysqli_real_escape_string($c, $deliveryStaffValue);
         update("invoice_item", "delivered=quantity, delivered_by=" . uid() . ", delivered_at=NOW(),delivery_staff='$deliveryStaffSql'", "product_variance_id=$ii->product_variance_id AND delivery_date='$ii->delivery_date' AND invoice_id IN (select id FROM invoice WHERE customer_id=$inv->customer_id)");
         insert("invoice_item_delviery", "`invoice_item_id`, `quantity`, `delivered_by`, delivery_staff", "$iid, $remainingQty, " . uid() . ",'$deliveryStaffSql'");
+        $deliveredIids[] = $iid;
+      }
+
+      if ($deliveredIids) {
+        orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
+          $deliveredIids,
+          'The items assigned to you have been delivered.',
+          'Delivery Completed'
+        );
       }
     }
 

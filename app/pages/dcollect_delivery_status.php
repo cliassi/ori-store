@@ -80,6 +80,11 @@ elseif (isset($post->deliver)) {
       'Your items have been delivered.',
       'Items Delivered'
     );
+    sendPushToAssignedDeliveryStaffForInvoiceItems(
+      $deliveredIids,
+      'The items assigned to you have been delivered.',
+      'Delivery Completed'
+    );
   }
 
   redir("?done=1");

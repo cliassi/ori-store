@@ -242,6 +242,11 @@ if(isset($post->assign) && nn($post->delivery_staff)){
           'Your items have been delivered.',
           'Items Delivered'
         );
+        orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
+          $deliveredIids,
+          'The items assigned to you have been delivered.',
+          'Delivery Completed'
+        );
       }
     }
 

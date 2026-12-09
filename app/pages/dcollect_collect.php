@@ -196,6 +196,11 @@ if (isset($post->collect)) {
         'Your items have been collected and are out for delivery.',
         'Out for Delivery'
       );
+      sendPushToAssignedDeliveryStaffForInvoiceItems(
+        $selectedIids,
+        'The items assigned to you have been collected and are out for delivery.',
+        'Items Collected'
+      );
     }
     redir(ROOT . "/dcollect_collect");
     // redir(ROOT . "/dcollect_delivery");

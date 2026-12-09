@@ -934,13 +934,23 @@ $customers = select($query);
 if (isset($post->deliver) || isset($_POST['deliver'])) {
   $post_data = isset($_POST['deliver']) ? $_POST : (array) $post;
   // dd($post_data);
+  $deliveredIids = [];
   foreach ($post_data['iid'] as $key => $qty) {
     if ($qty > 0) {
       $ii = R::load("invoice_item", $key);
       $inv = R::load("invoice", $ii->invoice_id);
       update("invoice_item", "delivered=quantity, delivered_by=" . uid() . ", delivered_at=NOW(),delivery_staff='{$post_data['delivery_staff']}'", "product_variance_id=$ii->product_variance_id AND delivery_date='$ii->delivery_date' AND invoice_id IN (select id FROM invoice WHERE customer_id=$inv->customer_id)");
       insert("invoice_item_delviery", "`invoice_item_id`, `quantity`, `delivered_by`, delivery_staff", "$key, $qty, " . uid() . ",'{$post_data['delivery_staff']}'");
+      $deliveredIids[] = (int) $key;
     }
+  }
+
+  if ($deliveredIids) {
+    sendPushToAssignedDeliveryStaffForInvoiceItems(
+      $deliveredIids,
+      'The items assigned to you have been delivered.',
+      'Delivery Completed'
+    );
   }
 
   // If it's an AJAX request, return success message

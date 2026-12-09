@@ -4,6 +4,7 @@ $branch_id = isset($_SESSION['branch_id']) ? $_SESSION['branch_id'] : null;
 require_once("../env.php");
 require_once("../config.php");
 require_once("../f.inc.php");
+require_once __DIR__ . '/../functions.php';
 
 // Determine logged-in delivery staff name (if applicable)
 $staff_name = '';
@@ -865,6 +866,7 @@ if (!$printedCon) continue;
 if (isset($_POST['assign']) && $_POST['assign'] == 'yes') {
   $deliveryStaff = isset($_POST['delivery_staff']) ? trim($_POST['delivery_staff']) : '';
   $selectedCustomers = isset($_POST['selected_customer']) && is_array($_POST['selected_customer']) ? $_POST['selected_customer'] : [];
+  $assignedIids = [];
   
   if (!empty($selectedCustomers)) {
     foreach ($selectedCustomers as $customerId) {
@@ -882,8 +884,29 @@ if (isset($_POST['assign']) && $_POST['assign'] == 'yes') {
         update("invoice_item ii INNER JOIN invoice i ON i.id=ii.invoice_id", 
                "ii.assigned_to='$deliveryStaffSql', ii.assigned_at=NOW()", 
                "i.customer_id=$customerId AND ii.quantity > ii.delivered AND IFNULL(ii.delivery_date,i.invoice_date) <= curdate()");
+
+        $assignedItems = select(
+          "SELECT ii.id
+           FROM invoice_item ii
+           INNER JOIN invoice i ON i.id=ii.invoice_id
+           WHERE i.customer_id=$customerId
+             AND ii.assigned_to='$deliveryStaffSql'
+             AND ii.quantity > ii.delivered
+             AND IFNULL(ii.delivery_date,i.invoice_date) <= CURDATE()"
+        );
+        while ($assignedItems && ($assignedItem = mysqli_fetch_object($assignedItems))) {
+          $assignedIids[] = (int) $assignedItem->id;
+        }
       }
     }
+  }
+
+  if ($assignedIids) {
+    orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
+      $assignedIids,
+      'You have been assigned new items for delivery.',
+      'New Delivery Assignment'
+    );
   }
   
   // Redirect back to avoid resubmission

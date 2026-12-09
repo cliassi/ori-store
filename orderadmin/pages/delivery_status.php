@@ -10,6 +10,7 @@ if (isset($post->deliver)) {
 
   $deliveryStaffSql = mysqli_real_escape_string($c, $deliveryStaff);
   $selectedItems = (isset($post->iid) && is_array($post->iid)) ? array_keys($post->iid) : [];
+  $deliveredIids = [];
   if (empty($selectedItems)) {
     echo "<script>alert('Please select at least one item before submitting.');window.history.back();</script>";
     exit;
@@ -34,6 +35,15 @@ if (isset($post->deliver)) {
       'invoice_item_delviery',
       '`invoice_item_id`, `quantity`, `delivered_by`, `delivered_at`, delivery_staff',
       "$iid, $remainingQty, " . uid() . ", NOW(), '$deliveryStaffSql'"
+    );
+    $deliveredIids[] = $iid;
+  }
+
+  if ($deliveredIids) {
+    orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
+      $deliveredIids,
+      'The items assigned to you have been delivered.',
+      'Delivery Completed'
     );
   }
 

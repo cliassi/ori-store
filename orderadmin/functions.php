@@ -1,5 +1,5 @@
 <?php
-require_once "f.inc.php";
+require_once __DIR__ . '/f.inc.php';
 require_once __DIR__ . '/push_delivery_log.php';
 
 if (!function_exists('canEditPriceAndQuantity')) {
@@ -123,27 +123,14 @@ function orderadminNotifyCustomer($customerId, $message, $title = 'ORI : Custome
     }
 }
 
-function orderadminNotifyDeliveryStaff($staffName, $message, $title = 'ORI : Delivery Assignment')
+function orderadminNotifyDeliveryStaffUser($userId, $message, $title = 'ORI : Delivery Assignment')
 {
-    $staffName = trim((string) $staffName);
-    if ($staffName === '') {
+    $userId = (int) $userId;
+    if ($userId <= 0) {
         return false;
     }
 
     try {
-        $userId = (int) R::getCell(
-            "SELECT user_id
-             FROM staff_salary
-             WHERE category = 'Delivery Staff' AND name = ? AND user_id IS NOT NULL
-             ORDER BY id DESC
-             LIMIT 1",
-            [$staffName]
-        );
-        if ($userId <= 0) {
-            error_log("No app user is linked to delivery staff '{$staffName}'.");
-            return false;
-        }
-
         $subscriptions = R::getAll(
             'SELECT uuid FROM push_client WHERE `type` = ? AND id = ?',
             ['a', $userId]
@@ -166,7 +153,94 @@ function orderadminNotifyDeliveryStaff($staffName, $message, $title = 'ORI : Del
         }
         return count($results) === 1 ? $results[0] : $results;
     } catch (Throwable $error) {
+        error_log("Could not notify delivery staff user {$userId}: " . $error->getMessage());
+        logPushDeliveryAttempt('a', $userId, null, $title, $message, 'lookup_error', null, null, $error->getMessage());
+        return false;
+    }
+}
+
+function orderadminNotifyDeliveryStaff($staffName, $message, $title = 'ORI : Delivery Assignment')
+{
+    $staffName = trim((string) $staffName);
+    if ($staffName === '') {
+        return false;
+    }
+
+    try {
+        $userId = (int) R::getCell(
+            "SELECT user_id
+             FROM staff_salary
+             WHERE category = 'Delivery Staff' AND name = ? AND user_id IS NOT NULL
+             ORDER BY id DESC
+             LIMIT 1",
+            [$staffName]
+        );
+        if ($userId <= 0) {
+            error_log("No app user is linked to delivery staff '{$staffName}'.");
+            return false;
+        }
+
+        return orderadminNotifyDeliveryStaffUser($userId, $message, $title);
+    } catch (Throwable $error) {
         error_log("Could not notify delivery staff '{$staffName}': " . $error->getMessage());
+        logPushDeliveryAttempt('a', null, null, $title, $message, 'lookup_error', null, null, $error->getMessage());
+        return false;
+    }
+}
+
+function orderadminNotifyAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $message, $title = 'ORI : Delivery Update')
+{
+    $invoiceItemIds = array_values(array_unique(array_filter(
+        array_map('intval', (array) $invoiceItemIds),
+        function ($id) {
+            return $id > 0;
+        }
+    )));
+    if (!$invoiceItemIds) {
+        return 0;
+    }
+
+    try {
+        $placeholders = implode(',', array_fill(0, count($invoiceItemIds), '?'));
+        $staffRows = R::getAll(
+            "SELECT DISTINCT
+                ii.assigned_to AS staff_name,
+                (
+                    SELECT ss.user_id
+                    FROM staff_salary ss
+                    WHERE ss.category = 'Delivery Staff'
+                      AND ss.name = TRIM(ii.assigned_to)
+                      AND ss.user_id IS NOT NULL
+                    ORDER BY ss.id DESC
+                    LIMIT 1
+                ) AS user_id
+             FROM invoice_item ii
+             WHERE ii.id IN ($placeholders)
+               AND ii.assigned_to IS NOT NULL
+               AND TRIM(ii.assigned_to) <> ''",
+            $invoiceItemIds
+        );
+
+        $sent = 0;
+        $notifiedUserIds = [];
+        foreach ($staffRows as $staffRow) {
+            $userId = (int) $staffRow['user_id'];
+            if ($userId <= 0) {
+                error_log("No app user is linked to assigned delivery staff '{$staffRow['staff_name']}'.");
+                continue;
+            }
+            if (isset($notifiedUserIds[$userId])) {
+                continue;
+            }
+            $notifiedUserIds[$userId] = true;
+
+            if (orderadminNotifyDeliveryStaffUser($userId, $message, $title) !== false) {
+                $sent++;
+            }
+        }
+        return $sent;
+    } catch (Throwable $error) {
+        error_log('Could not notify assigned delivery staff: ' . $error->getMessage());
         logPushDeliveryAttempt('a', null, null, $title, $message, 'lookup_error', null, null, $error->getMessage());
         return false;
     }
