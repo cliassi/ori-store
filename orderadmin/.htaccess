@@ -2,6 +2,18 @@ Options -Indexes
 DirectoryIndex index.php
 ErrorDocument 404 /index.php
 
+<IfModule mod_authz_core.c>
+  <Files "admin_login.log">
+    Require all denied
+  </Files>
+</IfModule>
+<IfModule !mod_authz_core.c>
+  <Files "admin_login.log">
+    Order allow,deny
+    Deny from all
+  </Files>
+</IfModule>
+
 # Various rewrite rules.
 <IfModule mod_rewrite.c>
   RewriteEngine On

@@ -70,6 +70,63 @@ unset($_POST);
 $post = (object) $post;
 $input = json_decode($rawRequestBody);
 
+function orderadminAppendAdminLoginAudit($statusCode, array $response)
+{
+  $logEntry = array(
+    'time' => date('Y-m-d H:i:s'),
+    'event' => $statusCode === 200 ? 'admin_login' : 'admin_login_failed',
+    'admin_id' => isset($response['user_id']) ? (int) $response['user_id'] : null,
+    'http_status' => (int) $statusCode,
+    'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
+    'user_agent' => isset($_SERVER['HTTP_USER_AGENT'])
+      ? substr($_SERVER['HTTP_USER_AGENT'], 0, 255)
+      : '',
+  );
+  if (isset($response['message']) && is_string($response['message'])) {
+    $logEntry['message'] = substr($response['message'], 0, 160);
+  }
+
+  $line = json_encode(
+    $logEntry,
+    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+  );
+  if (!is_string($line)) {
+    error_log('Admin login audit log encoding failed');
+    return;
+  }
+
+  $logFile = __DIR__ . '/admin_login.log';
+  $previousUmask = umask(0077);
+  $stream = @fopen($logFile, 'ab');
+  umask($previousUmask);
+  if ($stream === false) {
+    error_log('Admin login audit log could not be opened');
+    return;
+  }
+
+  if (!@chmod($logFile, 0600)) {
+    $permissions = @fileperms($logFile);
+    if ($permissions === false || ($permissions & 0077) !== 0) {
+      fclose($stream);
+      error_log('Admin login audit log permissions are too broad');
+      return;
+    }
+  }
+  if (!flock($stream, LOCK_EX)) {
+    fclose($stream);
+    error_log('Admin login audit log could not be locked');
+    return;
+  }
+
+  $written = fwrite($stream, $line . PHP_EOL);
+  fflush($stream);
+  flock($stream, LOCK_UN);
+  fclose($stream);
+  if ($written === false) {
+    error_log('Admin login audit log write failed');
+  }
+}
+
 $actions = ['home', 'products', 'product', 'products_variances', 'variance_detail', 'checkpin', 'login', 'customer-session', 'logout'];
 $action = isset($get->action) ? $get->action : 'home';
 $response = [];
@@ -174,6 +231,14 @@ if (in_array($action, $actions)) {
     case 'login': {
       list($statusCode, $response) = orderadminAuthLogin($c, $input, $post);
       http_response_code($statusCode);
+      $customerValue = orderadminAuthRequestValue($input, $post, 'is_customer');
+      $isAdminLogin = $customerValue === false
+        || $customerValue === 0
+        || $customerValue === '0'
+        || $customerValue === 'false';
+      if ($isAdminLogin) {
+        orderadminAppendAdminLoginAudit($statusCode, $response);
+      }
     }
       break;
 
