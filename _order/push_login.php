@@ -46,22 +46,53 @@ foreach ($_POST as $key => $value) {
 unset($_POST);
 $post = (object) $post;
 
+$respond = function ($statusCode, array $body) {
+    http_response_code($statusCode);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+};
 
-if (isset($post->type) && isset($post->id) && isset($post->uuid)) {
-    $type = (string) $post->type;
-    $id = (int) $post->id;
-    $uuid = (string) $post->uuid;
-    $ipValue = isset($post->last_ip) && is_scalar($post->last_ip)
-        ? trim((string) $post->last_ip)
-        : '';
-    $lastIp = $ipValue !== '' && filter_var($ipValue, FILTER_VALIDATE_IP)
-        ? $ipValue
-        : null;
-    $deviceValue = isset($post->last_device) && is_scalar($post->last_device)
-        ? trim((string) $post->last_device)
-        : '';
-    $lastDevice = $deviceValue !== '' ? substr($deviceValue, 0, 255) : null;
+$type = isset($post->type) && is_scalar($post->type)
+    ? trim((string) $post->type)
+    : '';
+$id = filter_var(
+    isset($post->id) && is_scalar($post->id) ? $post->id : null,
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$uuid = isset($post->uuid) && is_scalar($post->uuid)
+    ? trim((string) $post->uuid)
+    : '';
 
+if (
+    !in_array($type, ['a', 'c'], true)
+    || $id === false
+    || $uuid === ''
+    || strlen($uuid) > 64
+) {
+    $respond(400, [
+        'ok' => false,
+        'error' => 'User type, id, and valid UUID are required.',
+    ]);
+}
+if (!isset($c) || !is_object($c) || !method_exists($c, 'prepare')) {
+    $respond(500, ['ok' => false, 'error' => 'Database unavailable.']);
+}
+
+$id = (int) $id;
+$ipValue = isset($post->last_ip) && is_scalar($post->last_ip)
+    ? trim((string) $post->last_ip)
+    : '';
+$lastIp = $ipValue !== '' && filter_var($ipValue, FILTER_VALIDATE_IP)
+    ? $ipValue
+    : null;
+$deviceValue = isset($post->last_device) && is_scalar($post->last_device)
+    ? trim((string) $post->last_device)
+    : '';
+$lastDevice = $deviceValue !== '' ? substr($deviceValue, 0, 255) : null;
+
+try {
     $statement = $c->prepare(
         'INSERT INTO push_client '
         . '(`type`, id, uuid, last_ip, last_device) '
@@ -71,25 +102,34 @@ if (isset($post->type) && isset($post->id) && isset($post->uuid)) {
         . 'last_ip = COALESCE(VALUES(last_ip), last_ip), '
         . 'last_device = COALESCE(VALUES(last_device), last_device)'
     );
-    if ($statement) {
-        $statement->bind_param('sisss', $type, $id, $uuid, $lastIp, $lastDevice);
-        if (!$statement->execute()) {
-            error_log('Push subscription registration failed: ' . $statement->error);
-        } elseif (
-            in_array($type, ['a', 'c'], true)
-            && $id > 0
-            && strlen($uuid) <= 64
-        ) {
-            setcookie('push_device_uuid_' . $type, $uuid, [
-                'expires' => time() + 31536000,
-                'path' => '/',
-                'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
-                'httponly' => true,
-                'samesite' => 'Lax',
-            ]);
-        }
-        $statement->close();
-    } else {
-        error_log('Push subscription registration failed: ' . $c->error);
+    if (!$statement) {
+        throw new RuntimeException('Could not prepare push registration: ' . $c->error);
     }
+    if (!$statement->bind_param(
+        'sisss',
+        $type,
+        $id,
+        $uuid,
+        $lastIp,
+        $lastDevice
+    )) {
+        throw new RuntimeException('Could not bind push registration values.');
+    }
+    if (!$statement->execute()) {
+        throw new RuntimeException('Could not save push registration: ' . $statement->error);
+    }
+    $statement->close();
+
+    setcookie('push_device_uuid_' . $type, $uuid, [
+        'expires' => time() + 31536000,
+        'path' => '/',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+
+    $respond(200, ['ok' => true]);
+} catch (Throwable $error) {
+    error_log('Push subscription registration failed: ' . $error->getMessage());
+    $respond(500, ['ok' => false, 'error' => 'Push subscription registration failed.']);
 }
