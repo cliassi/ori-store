@@ -107,6 +107,11 @@ if (nn($branch_id)) {
 $itemQuery = "SELECT c.id cust_id, c.company, c.code, c.city, c.location, c.mobile,
                      stock(pv.id) stock, i.id invoice_id, pc.name pc_name, ii.id iid, pv.id vid, pv.particulars, pv.min_stock, 
                      ii.quantity quantity, ii.delivered delivered, ii.price, ii.old_price, 
+                     ii.assigned_to,
+                     CASE
+                       WHEN TRIM(COALESCE(ii.assigned_to, '')) = '' THEN 'unassigned'
+                       ELSE 'assigned'
+                     END AS progress_key,
                      IFNULL(ii.delivery_date,i.invoice_date) dd
               FROM invoice i 
               INNER JOIN invoice_item ii ON i.id=ii.invoice_id
@@ -116,7 +121,7 @@ $itemQuery = "SELECT c.id cust_id, c.company, c.code, c.city, c.location, c.mobi
               INNER JOIN product p ON p.id=pv.product_id AND ii.product_id=p.id
               INNER JOIN product_category pc ON p.product_category_id=pc.id
               $filter
-              ORDER BY c.company, pc.name, ii.id";
+              ORDER BY dd, progress_key, c.company, pc.name, ii.id";
 
 $items = select($itemQuery);
 // print "<div style='background:#f0f0f0; padding:10px; margin:10px; border:1px solid #ccc; font-size:11px; overflow-x:auto;'><strong>DEBUG QUERY:</strong><br><pre>" . htmlspecialchars($itemQuery) . "</pre></div>";
@@ -125,20 +130,53 @@ $items = select($itemQuery);
 <form method='post'>
   <div class="customer-container">
     <?php
+    $currentGroupKey = null;
     $currentCustomerId = null;
-    $customerSerial = 1;
+    $groupSerial = 0;
     $itemSerial = 1;
     $cat = "";
     
     while ($item = mysqli_fetch_object($items)) {
-      // Check if we're switching to a new customer
-      if ($currentCustomerId !== $item->cust_id) {
-        // Close previous customer table if exists
+      $remainingQty = (float) $item->quantity - (float) $item->delivered;
+      if ($remainingQty <= 0) continue;
+
+      $groupDate = substr((string) $item->dd, 0, 10);
+      $progressKey = $item->progress_key === 'assigned' ? 'assigned' : 'unassigned';
+      $groupKey = $groupDate . '|' . $progressKey;
+      if ($currentGroupKey !== $groupKey) {
         if ($currentCustomerId !== null) {
-          echo "</tbody></table></div>";
+          echo "</tbody>";
         }
-        
-        // Build customer location text
+        if ($currentGroupKey !== null) {
+          echo "</table></div>";
+        }
+
+        $groupSerial++;
+        $groupDateLabel = htmlspecialchars(df($item->dd), ENT_QUOTES);
+        $progressLabel = $progressKey === 'assigned' ? 'Assigned' : 'Awaiting Assignment';
+        echo "<div class='customer-item order-group-card'>
+          <table class='table table-bordered'>
+            <thead>
+              <tr>
+                <th colspan='4'>
+                  <div class='order-group-header'>
+                    <span>Delivery date: $groupDateLabel</span>
+                    <span class='order-progress order-progress-$progressKey'>$progressLabel</span>
+                  </div>
+                </th>
+              </tr>
+            </thead>";
+
+        $currentGroupKey = $groupKey;
+        $currentCustomerId = null;
+        $cat = "";
+      }
+
+      if ($currentCustomerId !== $item->cust_id) {
+        if ($currentCustomerId !== null) {
+          echo "</tbody>";
+        }
+
         $locParts = [];
         $locParts[] = $item->company;
         if (nn($item->code)) $locParts[] = "Code: $item->code";
@@ -146,39 +184,28 @@ $items = select($itemQuery);
         if (nn($item->location)) $locParts[] = "Location: $item->location";
         if (nn($item->mobile)) $locParts[] = "Mobile: $item->mobile";
         $custLocText = htmlspecialchars(implode("\n", $locParts), ENT_QUOTES);
-        
-        // Print new customer header
-        echo "<div class='customer-item customer-$item->cust_id'>
-          <table class='table table-bordered'>
-            <thead>
-              <tr>
-                <th colspan='4' class='text-center'>
-                  <span id='cust-chevron-$item->cust_id' class='material-icons cust-toggle' data-cust='$item->cust_id' style='cursor:pointer; font-size:18px; vertical-align:middle;'>expand_more</span>
-                  <a class='customer-link' href='#' style='cursor:pointer'>$item->company ($item->city) - <strong>$item->code</strong></a>
-                  <span class='material-icons cust-loc-icon cust-loc-toggle' data-cust='$item->cust_id' data-loc='$custLocText'>chevron_right</span>
-                  <input type='checkbox' class='selected-customer' data-cust='$item->cust_id' name='selected_customer[]' value='$item->cust_id' style='float:right; margin-top:2px;'>
-                </th>
-              </tr>
-            </thead>
-            <tbody id='cust-body-$item->cust_id'>";
-        
+        $customerBodyId = "cust-body-$groupSerial-$item->cust_id";
+        $customerChevronId = "cust-chevron-$groupSerial-$item->cust_id";
+        echo "<tbody id='$customerBodyId'>
+          <tr class='customer-section-heading'>
+            <th colspan='4'>
+              <span id='$customerChevronId' class='material-icons cust-toggle' data-body-id='$customerBodyId' style='cursor:pointer; font-size:18px; vertical-align:middle;'>expand_more</span>
+              <a class='customer-link' href='#' data-cust='$item->cust_id' style='cursor:pointer'>$item->company ($item->city) - <strong>$item->code</strong></a>
+              <span class='material-icons cust-loc-icon cust-loc-toggle' data-cust='$item->cust_id' data-loc='$custLocText'>chevron_right</span>
+              <input type='checkbox' class='selected-customer' data-cust='$item->cust_id' data-body-id='$customerBodyId' name='selected_customer[]' value='$item->cust_id' style='float:right; margin-top:2px;'>
+            </th>
+          </tr>";
+
         $currentCustomerId = $item->cust_id;
         $itemSerial = 1;
         $cat = "";
-        $customerSerial++;
       }
-      
-      // Print category header if category changed
+
       if ($item->pc_name != $cat) {
-        echo "<tr><th colspan='4'>$item->pc_name</th></tr>";
+        echo "<tr class='customer-category-row'><th colspan='4'>$item->pc_name</th></tr>";
         $cat = $item->pc_name;
       }
-      
-      // Calculate remaining quantity
-      $remainingQty = $item->quantity - $item->delivered;
-      if ($remainingQty <= 0) continue;
-      
-      // Print item row
+
       $partAttr = htmlspecialchars($item->particulars, ENT_QUOTES);
       echo "<tr data-vid='$item->vid' data-qty='$remainingQty' data-unit-price='$item->price' data-particulars='$partAttr'>
         <td style='width:30px;'><input type='checkbox' class='iid-date' name='iid[$item->iid]' value='$item->iid'> " . ($canEditDate ? "<a href='#' id='invoice-item-date-$item->iid' data-dd='" . df($item->dd) . "' onclick='setDate(this, $item->iid); return false;' style='text-decoration:none; color:#333; font-weight:bold; cursor:pointer;'>$itemSerial</a>" : "<span style='font-weight:bold;'>$itemSerial</span>") . "</td>
@@ -189,9 +216,11 @@ $items = select($itemQuery);
       $itemSerial++;
     }
     
-    // Close last customer table
     if ($currentCustomerId !== null) {
-      echo "</tbody></table></div>";
+      echo "</tbody>";
+    }
+    if ($currentGroupKey !== null) {
+      echo "</table></div>";
     }
     ?>
   </div>
@@ -222,6 +251,37 @@ $items = select($itemQuery);
   .customer-item table {
     width: 100%;
     table-layout: fixed;
+  }
+
+  .order-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+  }
+
+  .order-progress {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: .68rem;
+    white-space: nowrap;
+  }
+
+  .order-progress-assigned {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .order-progress-unassigned {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .customer-section-heading {
+    background: #f8fafc;
+    text-align: left;
   }
 
   .customer-item th,
@@ -405,16 +465,14 @@ $items = select($itemQuery);
       if (!(cb instanceof HTMLInputElement)) return;
 
       if (cb.classList.contains('selected-customer')) {
-        var custId = cb.getAttribute('data-cust');
-        if (custId) {
-          var body = document.getElementById('cust-body-' + custId);
-          if (body) {
-            body.querySelectorAll('input.iid-date').forEach(function(itemCb) {
-              if (itemCb instanceof HTMLInputElement) {
-                itemCb.checked = cb.checked;
-              }
-            });
-          }
+        var bodyId = cb.getAttribute('data-body-id');
+        var body = bodyId ? document.getElementById(bodyId) : null;
+        if (body) {
+          body.querySelectorAll('input.iid-date').forEach(function(itemCb) {
+            if (itemCb instanceof HTMLInputElement) {
+              itemCb.checked = cb.checked;
+            }
+          });
         }
 
         // Determine if any customers are selected
@@ -440,11 +498,11 @@ $items = select($itemQuery);
 
       e.preventDefault();
 
-      var custId = toggleEl.getAttribute('data-cust');
-      if (!custId) return;
+      var bodyId = toggleEl.getAttribute('data-body-id');
+      if (!bodyId) return;
 
-      var body = document.getElementById('cust-body-' + custId);
-      var chevron = document.getElementById('cust-chevron-' + custId);
+      var body = document.getElementById(bodyId);
+      var chevron = toggleEl;
       if (!body || !chevron) return;
 
       var isHidden = window.getComputedStyle(body).display === 'none';
