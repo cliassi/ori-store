@@ -198,8 +198,7 @@ try {
 
     $logoutSql = $userType === 'c'
         ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-        : 'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() '
-            . 'WHERE id = ? AND last_device = ?';
+        : 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
     $statement = $c->prepare($logoutSql);
     if (!$statement) {
         throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
@@ -209,14 +208,19 @@ try {
     } else {
         $statement->bind_param('is', $userId, $lastDevice);
     }
-    if (!$statement->execute()) {
+    $updated = $statement->execute();
+    $affectedRows = $statement->affected_rows;
+    if (!$updated) {
         throw new RuntimeException('Could not update user logout time: ' . $statement->error);
     }
     $statement->close();
+    if ($userType === 'a' && $affectedRows < 1) {
+        $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
+    }
 
     if ($userType === 'a') {
         $statement = $c->prepare(
-            "DELETE FROM sys_token WHERE token = ? AND user_id = ? AND principal_type = 'a'"
+            'DELETE FROM sys_token WHERE token = ? AND user_id = ?'
         );
         if (!$statement) {
             throw new RuntimeException('Could not prepare admin token cleanup: ' . $c->error);
