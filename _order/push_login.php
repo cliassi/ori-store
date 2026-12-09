@@ -98,7 +98,6 @@ try {
         . '(`type`, id, uuid, last_ip, last_device) '
         . 'VALUES (?, ?, ?, ?, ?) '
         . 'ON DUPLICATE KEY UPDATE '
-        . '`type` = VALUES(`type`), id = VALUES(id), uuid = VALUES(uuid), '
         . 'last_ip = COALESCE(VALUES(last_ip), last_ip), '
         . 'last_device = COALESCE(VALUES(last_device), last_device)'
     );

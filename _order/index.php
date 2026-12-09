@@ -6,6 +6,18 @@ $input = json_decode(file_get_contents('php://input'));
 
 if($_SERVER['REQUEST_URI'] == '/order/'){
   if(isset($_SESSION['UID'])){
+    @file_put_contents(
+      __DIR__ . '/logout.log',
+      json_encode([
+        'time' => date('Y-m-d H:i:s'),
+        'event' => 'root_request_cleared_session',
+        'user_id' => (int) $_SESSION['UID'],
+        'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
+        'ua' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+        'method' => isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '',
+      ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+      FILE_APPEND
+    );
     session_destroy();
     unset($_SESSION);
     session_start();

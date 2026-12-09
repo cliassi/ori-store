@@ -91,6 +91,15 @@ if (METHOD == 'add') {
   if (isset($post->logout_customer)) {
     $isAjaxRequest = isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
     $logoutCustomerId = filter_var(isset($post->customer_id) ? $post->customer_id : null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $logoutRequestLog = [
+      'time' => date('Y-m-d H:i:s'),
+      'event' => 'admin_forced_customer_logout',
+      'admin_id' => (int) uid(),
+      'customer_id' => $logoutCustomerId !== false ? (int) $logoutCustomerId : null,
+      'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
+      'ua' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+      'method' => isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '',
+    ];
     $updated = false;
     $logoutTime = '';
     $responseCode = 400;
@@ -125,6 +134,14 @@ if (METHOD == 'add') {
         $responseCode = 500;
       }
     }
+
+    $logoutRequestLog['success'] = $updated;
+    $logoutRequestLog['http_status'] = $responseCode;
+    @file_put_contents(
+      dirname(__DIR__) . '/logout.log',
+      json_encode($logoutRequestLog, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+      FILE_APPEND
+    );
 
     if (ob_get_level() > 0) {
       ob_clean();

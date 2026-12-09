@@ -13,6 +13,75 @@ function orderadminAuthRequestValue($input, $post, $key)
     return null;
 }
 
+function orderadminAuthDeleteLoginToken($connection, $userId, $token)
+{
+    try {
+        $delete = $connection->prepare(
+            'DELETE FROM sys_token WHERE token = ? AND user_id = ?'
+        );
+        if (!$delete) {
+            return;
+        }
+        $delete->bind_param('si', $token, $userId);
+        $delete->execute();
+        $delete->close();
+    } catch (Throwable $error) {
+        error_log('Unissued login token cleanup failed: ' . $error->getMessage());
+    }
+}
+
+function orderadminAuthCreateSession($connection, $userId, $principalType)
+{
+    try {
+        $token = bin2hex(random_bytes(32));
+    } catch (Throwable $error) {
+        return array(500, null);
+    }
+
+    try {
+        $insert = $connection->prepare(
+            'INSERT INTO sys_token (user_id, principal_type, token) VALUES (?, ?, ?)'
+        );
+        if (!$insert) {
+            return array(500, null);
+        }
+        $insert->bind_param('iss', $userId, $principalType, $token);
+        $saved = $insert->execute();
+        $insert->close();
+        if (!$saved) {
+            return array(500, null);
+        }
+
+        $claimSql = $principalType === 'c'
+            ? 'UPDATE customer
+               SET login_time = NOW(), logout_time = NULL
+               WHERE id = ? AND can_login = 1 AND login_time IS NULL'
+            : 'UPDATE sys_user
+               SET u_loggedin = 1, u_last_login_time = NOW()
+               WHERE id = ? AND u_status = 1 AND u_loggedin = 0';
+        $claim = $connection->prepare($claimSql);
+        if (!$claim) {
+            throw new RuntimeException('Could not prepare login claim.');
+        }
+        $claim->bind_param('i', $userId);
+        $claimed = $claim->execute();
+        $affectedRows = $claim->affected_rows;
+        $claim->close();
+        if (!$claimed) {
+            throw new RuntimeException('Could not claim account login.');
+        }
+        if ($affectedRows < 1) {
+            orderadminAuthDeleteLoginToken($connection, $userId, $token);
+            return array(409, null);
+        }
+    } catch (Throwable $error) {
+        orderadminAuthDeleteLoginToken($connection, $userId, $token);
+        return array(500, null);
+    }
+
+    return array(200, $token);
+}
+
 function orderadminAuthLogin($connection, $input, $post)
 {
     if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -79,54 +148,18 @@ function orderadminAuthLogin($connection, $input, $post)
         return array(401, array('error' => 1, 'message' => 'Invalid PIN'));
     }
 
-    try {
-        $token = bin2hex(random_bytes(32));
-    } catch (Throwable $error) {
-        return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-    }
-
     $userId = (int) $user['id'];
     $principalType = $isCustomer ? 'c' : 'a';
-    if ($isCustomer) {
-        try {
-            $loginStatus = $connection->prepare(
-                'UPDATE customer
-                 SET login_time = NOW(), logout_time = NULL
-                 WHERE id = ? AND login_time IS NULL'
-            );
-            if (!$loginStatus) {
-                return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-            }
-            $loginStatus->bind_param('i', $userId);
-            $updated = $loginStatus->execute();
-            $affectedRows = $loginStatus->affected_rows;
-            $loginStatus->close();
-            if (!$updated) {
-                return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-            }
-            if ($affectedRows < 1) {
-                return array(409, array('error' => 1, 'message' => 'Customer is already logged in'));
-            }
-        } catch (Throwable $error) {
-            return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-        }
-    }
-
-    try {
-        $insert = $connection->prepare(
-            'INSERT INTO sys_token (user_id, principal_type, token) VALUES (?, ?, ?)'
-        );
-        if (!$insert) {
-            return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-        }
-        $insert->bind_param('iss', $userId, $principalType, $token);
-        $saved = $insert->execute();
-        $insert->close();
-    } catch (Throwable $error) {
-        return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
-    }
-    if (!$saved) {
-        return array(500, array('error' => 1, 'message' => 'Authentication unavailable'));
+    list($sessionStatus, $token) = orderadminAuthCreateSession(
+        $connection,
+        $userId,
+        $principalType
+    );
+    if ($sessionStatus !== 200) {
+        $message = $sessionStatus === 409
+            ? 'This user is already logged in on another device. Log out there first.'
+            : 'Authentication unavailable';
+        return array($sessionStatus, array('error' => 1, 'message' => $message));
     }
 
     return array(200, array(
@@ -291,7 +324,8 @@ function orderadminAuthLogout($connection, $input, $post)
             $result = $lookup->get_result();
             $subscription = $result ? $result->fetch_assoc() : false;
             $lookup->close();
-            $principalType = $subscription ? $subscription['type'] : null;
+            // Legacy checkpin tokens were staff-only and did not store principal_type.
+            $principalType = $subscription ? $subscription['type'] : 'a';
         } catch (Throwable $error) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
@@ -308,21 +342,22 @@ function orderadminAuthLogout($connection, $input, $post)
     }
 
     try {
-        $removeDevice = $connection->prepare(
-            'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
-        );
+        $removeDeviceSql = $principalType === 'c'
+            ? 'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+            : 'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?';
+        $removeDevice = $connection->prepare($removeDeviceSql);
         if (!$removeDevice) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
-        $removeDevice->bind_param('sis', $principalType, $userId, $deviceUuid);
+        if ($principalType === 'c') {
+            $removeDevice->bind_param('si', $principalType, $userId);
+        } else {
+            $removeDevice->bind_param('sis', $principalType, $userId, $deviceUuid);
+        }
         $deviceRemoved = $removeDevice->execute();
-        $removedRows = $removeDevice->affected_rows;
         $removeDevice->close();
         if (!$deviceRemoved) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-        }
-        if ($removedRows < 1) {
-            return array(404, array('error' => 1, 'message' => 'Device not registered'));
         }
 
         $statusSql = $principalType === 'c'

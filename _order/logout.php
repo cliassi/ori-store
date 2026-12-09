@@ -1,4 +1,37 @@
 <?php
+$__logoutSanitize = function ($value) use (&$__logoutSanitize) {
+    if (is_object($value)) {
+        $value = (array) $value;
+    }
+    if (!is_array($value)) {
+        return is_scalar($value) || $value === null ? $value : '[UNSUPPORTED]';
+    }
+
+    $safe = [];
+    foreach ($value as $key => $item) {
+        if (is_string($key) && preg_match('/uuid|device_id|token|authorization|password|pin|secret|cookie/i', $key)) {
+            $safe[$key] = '[REDACTED]';
+        } else {
+            $safe[$key] = $__logoutSanitize($item);
+        }
+    }
+    return $safe;
+};
+$__logoutLog = [
+    'time' => date('Y-m-d H:i:s'),
+    'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
+    'ua' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+    'method' => isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '',
+    'get' => $__logoutSanitize(isset($_GET) ? $_GET : []),
+    'post' => $__logoutSanitize(isset($_POST) ? $_POST : []),
+    'input' => $__logoutSanitize(isset($input) ? $input : null),
+];
+@file_put_contents(
+    __DIR__ . '/logout.log',
+    json_encode($__logoutLog, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+    FILE_APPEND
+);
+
 require_once __DIR__ . '/env.php';
 require_once __DIR__ . '/config.php';
 
@@ -92,9 +125,7 @@ try {
 
     $logoutSql = $userType === 'c'
         ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-        : 'UPDATE sys_user SET u_loggedin = EXISTS ('
-            . "SELECT 1 FROM push_client WHERE `type` = 'a' AND id = ?"
-            . '), u_last_logout_time = NOW() WHERE id = ?';
+        : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
     $statement = $c->prepare($logoutSql);
     if (!$statement) {
         throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
@@ -102,7 +133,7 @@ try {
     if ($userType === 'c') {
         $statement->bind_param('i', $userId);
     } else {
-        $statement->bind_param('ii', $userId, $userId);
+        $statement->bind_param('i', $userId);
     }
     if (!$statement->execute()) {
         throw new RuntimeException('Could not update user logout time: ' . $statement->error);

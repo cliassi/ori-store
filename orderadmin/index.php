@@ -23,6 +23,7 @@ if ($page === 'checkpin') {
 
     require_once('env.php');
     require_once('config.php');
+    require_once __DIR__ . '/pages/login.php';
 
     $logFile = __DIR__ . '/login_issue.log';
     if (file_exists($logFile) && (time() - filemtime($logFile)) > 21600) {
@@ -80,12 +81,24 @@ if ($page === 'checkpin') {
     $user = mysqli_fetch_assoc($r);
     if ($user) {
         $userId = intval($user['id']);
-        $token = bin2hex(random_bytes(16));
-        $tokenEsc = mysqli_real_escape_string($c, $token);
-        $c->query("INSERT INTO sys_token (user_id, token) VALUES ($userId, '$tokenEsc')");
-        $debug['result'] = 'OK: user_id=' . $userId;
-        file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
-        echo json_encode(array('error' => 0, 'token' => $token, 'user_id' => $userId));
+        list($loginStatus, $token) = orderadminAuthCreateSession($c, $userId, 'a');
+        if ($loginStatus === 200) {
+            $debug['result'] = 'OK: user_id=' . $userId;
+            file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
+            echo json_encode(array('error' => 0, 'token' => $token, 'user_id' => $userId));
+        } else {
+            $debug['result'] = $loginStatus === 409
+                ? 'FAIL: user already logged in'
+                : 'FAIL: login unavailable';
+            file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
+            http_response_code($loginStatus);
+            echo json_encode(array(
+                'error' => 1,
+                'message' => $loginStatus === 409
+                    ? 'This user is already logged in on another device. Log out there first.'
+                    : 'Authentication unavailable',
+            ));
+        }
     } else {
         $debug['result'] = 'FAIL: no user with this pin';
         file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);

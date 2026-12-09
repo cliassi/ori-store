@@ -186,6 +186,29 @@ if (in_array($action, $actions)) {
     case 'logout': {
       list($statusCode, $response) = orderadminAuthLogout($c, $input, $post);
       http_response_code($statusCode);
+      $logoutRequestLog = array(
+        'time' => date('Y-m-d H:i:s'),
+        'event' => 'api_logout',
+        'user_id' => orderadminAuthRequestValue($input, $post, 'user_id')
+          ?: orderadminAuthRequestValue($input, $post, 'id'),
+        'type' => orderadminAuthRequestValue($input, $post, 'type')
+          ?: orderadminAuthRequestValue($input, $post, 'user_type'),
+        'device_id_present' => (bool) (
+          orderadminAuthRequestValue($input, $post, 'device_id')
+          ?: orderadminAuthRequestValue($input, $post, 'uuid')
+        ),
+        'bearer_present' => !empty($_SERVER['HTTP_AUTHORIZATION'])
+          || !empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION']),
+        'ip' => isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '',
+        'ua' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+        'http_status' => $statusCode,
+        'result' => isset($response['message']) ? $response['message'] : '',
+      );
+      @file_put_contents(
+        __DIR__ . '/logout.log',
+        json_encode($logoutRequestLog, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+        FILE_APPEND
+      );
     }
       break;
 
@@ -228,12 +251,24 @@ if (in_array($action, $actions)) {
           $user = mysqli_fetch_assoc($r);
           if ($user) {
             $userId = intval($user['id']);
-            $token = bin2hex(random_bytes(16));
-            $tokenEsc = mysqli_real_escape_string($c, $token);
-            $c->query("INSERT INTO sys_token (user_id, token) VALUES ($userId, '$tokenEsc')");
-            $debug['result'] = 'OK: user_id=' . $userId;
-            file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
-            $response = array('error' => 0, 'token' => $token, 'user_id' => $userId);
+            list($loginStatus, $token) = orderadminAuthCreateSession($c, $userId, 'a');
+            if ($loginStatus === 200) {
+              $debug['result'] = 'OK: user_id=' . $userId;
+              file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
+              $response = array('error' => 0, 'token' => $token, 'user_id' => $userId);
+            } else {
+              http_response_code($loginStatus);
+              $debug['result'] = $loginStatus === 409
+                ? 'FAIL: user already logged in'
+                : 'FAIL: login unavailable';
+              file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
+              $response = array(
+                'error' => 1,
+                'message' => $loginStatus === 409
+                  ? 'This user is already logged in on another device. Log out there first.'
+                  : 'Authentication unavailable',
+              );
+            }
           } else {
             $debug['result'] = 'FAIL: no user with this pin';
             file_put_contents($logFile, json_encode($debug) . "\n", FILE_APPEND);
