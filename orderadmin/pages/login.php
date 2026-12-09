@@ -589,8 +589,7 @@ function orderadminAuthLogout($connection, $input, $post)
         if ($principalType === 'c') {
             $statusSql = 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?';
         } elseif ($lastDevice !== '') {
-            $statusSql = 'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() '
-                . 'WHERE id = ? AND last_device = ?';
+            $statusSql = 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
         } else {
             $statusSql = 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
         }
@@ -606,8 +605,11 @@ function orderadminAuthLogout($connection, $input, $post)
         $updated = $status->execute();
         $affectedRows = $status->affected_rows;
         $status->close();
-        if (!$updated || ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1)) {
+        if (!$updated) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        if ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1) {
+            return array(403, array('error' => 1, 'message' => 'Admin device session mismatch'));
         }
 
         $delete = $connection->prepare('DELETE FROM sys_token WHERE token = ? AND user_id = ?');

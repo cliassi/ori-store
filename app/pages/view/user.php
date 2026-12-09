@@ -53,7 +53,7 @@ if ((int) uid() === 1 && isset($post->mobile_logout_user)) {
 						"DELETE FROM sys_token WHERE user_id = ? AND principal_type = 'a'"
 					);
 					$release = $c->prepare(
-						'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() WHERE id = ?'
+						'UPDATE sys_user SET last_login = NULL WHERE id = ?'
 					);
 					if (!$revoke || !$release) {
 						error_log('Admin mobile logout prepare failed: ' . $c->error);
