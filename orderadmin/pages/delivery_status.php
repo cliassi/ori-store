@@ -40,6 +40,11 @@ if (isset($post->deliver)) {
   }
 
   if ($deliveredIids) {
+    orderadminNotifyInvoiceItemCustomers(
+      $deliveredIids,
+      'Your items have been delivered.',
+      'Items Delivered'
+    );
     orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
       $deliveredIids,
       'The items assigned to you have been delivered.',
