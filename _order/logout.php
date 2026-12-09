@@ -9,7 +9,7 @@ $__logoutSanitize = function ($value) use (&$__logoutSanitize) {
 
     $safe = [];
     foreach ($value as $key => $item) {
-        if (is_string($key) && preg_match('/uuid|device_id|token|authorization|password|pin|secret|cookie/i', $key)) {
+        if (is_string($key) && preg_match('/uuid|device_id|last_device|token|authorization|password|pin|secret|cookie/i', $key)) {
             $safe[$key] = '[REDACTED]';
         } else {
             $safe[$key] = $__logoutSanitize($item);
@@ -62,6 +62,9 @@ $userType = isset($request['type']) && is_scalar($request['type'])
 $deviceUuid = isset($request['uuid']) && is_scalar($request['uuid'])
     ? trim((string) $request['uuid'])
     : (isset($request['device_id']) && is_scalar($request['device_id']) ? trim((string) $request['device_id']) : '');
+$lastDevice = isset($request['last_device']) && is_scalar($request['last_device'])
+    ? trim((string) $request['last_device'])
+    : '';
 if (
     $deviceUuid === ''
     && in_array($userType, ['a', 'c'], true)
@@ -90,42 +93,113 @@ if ($userId === false || !in_array($userType, ['a', 'c'], true)) {
 if (strlen($deviceUuid) > 64) {
     $respond(400, ['ok' => false, 'error' => 'Device UUID is invalid.']);
 }
+if ($userType === 'a' && ($lastDevice === '' || strlen($lastDevice) > 128)) {
+    $respond(400, ['ok' => false, 'error' => 'Admin device ID is required.']);
+}
 
 if (!isset($c) || !is_object($c) || !method_exists($c, 'prepare')) {
     $respond(500, ['ok' => false, 'error' => 'Database unavailable.']);
 }
 
 try {
-    if ($deviceUuid === '') {
+    if ($userType === 'a') {
+        $authorization = isset($_SERVER['HTTP_AUTHORIZATION'])
+            ? $_SERVER['HTTP_AUTHORIZATION']
+            : (isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])
+                ? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
+                : '');
+        if (function_exists('getallheaders')) {
+            foreach (getallheaders() as $name => $value) {
+                if (strcasecmp($name, 'Authorization') === 0) {
+                    $authorization = $value;
+                    break;
+                }
+            }
+        }
+        if (
+            !is_string($authorization)
+            || !preg_match('/^Bearer\s+([a-f0-9]{64})$/i', trim($authorization), $matches)
+        ) {
+            $respond(401, ['ok' => false, 'error' => 'Admin bearer token required.']);
+        }
+        $adminSessionToken = $matches[1];
         $statement = $c->prepare(
-            'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+            'SELECT user_id, principal_type FROM sys_token WHERE token = ? LIMIT 1'
         );
-    } else {
-        $statement = $c->prepare(
-            'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
-        );
-    }
-    if (!$statement) {
-        throw new RuntimeException('Could not prepare device logout: ' . $c->error);
-    }
-    if ($deviceUuid === '') {
-        $statement->bind_param('si', $userType, $userId);
-    } else {
-        $statement->bind_param('sis', $userType, $userId, $deviceUuid);
-    }
-    if (!$statement->execute()) {
-        throw new RuntimeException('Could not remove device subscription: ' . $statement->error);
-    }
-    $subscriptionRemoved = $statement->affected_rows > 0;
-    $statement->close();
+        if (!$statement) {
+            throw new RuntimeException('Could not prepare admin token check: ' . $c->error);
+        }
+        $statement->bind_param('s', $adminSessionToken);
+        if (!$statement->execute()) {
+            throw new RuntimeException('Could not check admin token: ' . $statement->error);
+        }
+        $result = $statement->get_result();
+        $tokenSession = $result ? $result->fetch_assoc() : false;
+        $statement->close();
+        if (
+            !$tokenSession
+            || (int) $tokenSession['user_id'] !== (int) $userId
+            || $tokenSession['principal_type'] !== 'a'
+        ) {
+            $respond(403, ['ok' => false, 'error' => 'Admin token mismatch.']);
+        }
 
-    if ($deviceUuid !== '' && !$subscriptionRemoved) {
+        $statement = $c->prepare(
+            'SELECT last_device FROM sys_user WHERE id = ? AND last_login IS NOT NULL'
+        );
+        if (!$statement) {
+            throw new RuntimeException('Could not prepare admin session check: ' . $c->error);
+        }
+        $statement->bind_param('i', $userId);
+        if (!$statement->execute()) {
+            throw new RuntimeException('Could not check admin session: ' . $statement->error);
+        }
+        $result = $statement->get_result();
+        $activeSession = $result ? $result->fetch_assoc() : false;
+        $statement->close();
+        if (
+            !$activeSession
+            || !is_string($activeSession['last_device'])
+            || !hash_equals($activeSession['last_device'], $lastDevice)
+        ) {
+            $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
+        }
+    }
+
+    $subscriptionRemoved = false;
+    if ($deviceUuid !== '' || $userType === 'c') {
+        if ($deviceUuid === '') {
+            $statement = $c->prepare(
+                'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+            );
+        } else {
+            $statement = $c->prepare(
+                'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+            );
+        }
+        if (!$statement) {
+            throw new RuntimeException('Could not prepare device logout: ' . $c->error);
+        }
+        if ($deviceUuid === '') {
+            $statement->bind_param('si', $userType, $userId);
+        } else {
+            $statement->bind_param('sis', $userType, $userId, $deviceUuid);
+        }
+        if (!$statement->execute()) {
+            throw new RuntimeException('Could not remove device subscription: ' . $statement->error);
+        }
+        $subscriptionRemoved = $statement->affected_rows > 0;
+        $statement->close();
+    }
+
+    if ($deviceUuid !== '' && !$subscriptionRemoved && $userType !== 'a') {
         $respond(404, ['ok' => false, 'error' => 'No matching user device was registered.']);
     }
 
     $logoutSql = $userType === 'c'
         ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-        : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+        : 'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() '
+            . 'WHERE id = ? AND last_device = ?';
     $statement = $c->prepare($logoutSql);
     if (!$statement) {
         throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
@@ -133,12 +207,26 @@ try {
     if ($userType === 'c') {
         $statement->bind_param('i', $userId);
     } else {
-        $statement->bind_param('i', $userId);
+        $statement->bind_param('is', $userId, $lastDevice);
     }
     if (!$statement->execute()) {
         throw new RuntimeException('Could not update user logout time: ' . $statement->error);
     }
     $statement->close();
+
+    if ($userType === 'a') {
+        $statement = $c->prepare(
+            "DELETE FROM sys_token WHERE token = ? AND user_id = ? AND principal_type = 'a'"
+        );
+        if (!$statement) {
+            throw new RuntimeException('Could not prepare admin token cleanup: ' . $c->error);
+        }
+        $statement->bind_param('si', $adminSessionToken, $userId);
+        if (!$statement->execute()) {
+            throw new RuntimeException('Could not revoke admin token: ' . $statement->error);
+        }
+        $statement->close();
+    }
 } catch (Throwable $error) {
     error_log('User device logout failed: ' . $error->getMessage());
     $respond(500, ['ok' => false, 'error' => 'Logout failed.']);

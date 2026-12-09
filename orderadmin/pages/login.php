@@ -30,7 +30,13 @@ function orderadminAuthDeleteLoginToken($connection, $userId, $token)
     }
 }
 
-function orderadminAuthCreateSession($connection, $userId, $principalType)
+function orderadminAuthCreateSession(
+    $connection,
+    $userId,
+    $principalType,
+    $deviceId = null,
+    $ipAddress = ''
+)
 {
     try {
         $token = bin2hex(random_bytes(32));
@@ -52,18 +58,29 @@ function orderadminAuthCreateSession($connection, $userId, $principalType)
             return array(500, null);
         }
 
-        $claimSql = $principalType === 'c'
-            ? 'UPDATE customer
+        if ($principalType === 'c') {
+            $claimSql = 'UPDATE customer
                SET login_time = NOW(), logout_time = NULL
-               WHERE id = ? AND can_login = 1 AND login_time IS NULL'
-            : 'UPDATE sys_user
+               WHERE id = ? AND can_login = 1 AND login_time IS NULL';
+        } elseif (is_string($deviceId) && $deviceId !== '') {
+            $claimSql = 'UPDATE sys_user
+               SET last_login = NOW(), last_ip = ?, last_device = ?,
+                   u_last_login_time = NOW()
+               WHERE id = ? AND u_status = 1 AND last_login IS NULL';
+        } else {
+            $claimSql = 'UPDATE sys_user
                SET u_loggedin = 1, u_last_login_time = NOW()
                WHERE id = ? AND u_status = 1 AND u_loggedin = 0';
+        }
         $claim = $connection->prepare($claimSql);
         if (!$claim) {
             throw new RuntimeException('Could not prepare login claim.');
         }
-        $claim->bind_param('i', $userId);
+        if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+            $claim->bind_param('ssi', $ipAddress, $deviceId, $userId);
+        } else {
+            $claim->bind_param('i', $userId);
+        }
         $claimed = $claim->execute();
         $affectedRows = $claim->affected_rows;
         $claim->close();
@@ -150,10 +167,26 @@ function orderadminAuthLogin($connection, $input, $post)
 
     $userId = (int) $user['id'];
     $principalType = $isCustomer ? 'c' : 'a';
+    $deviceId = null;
+    $ipAddress = '';
+    if ($principalType === 'a') {
+        $deviceValue = orderadminAuthRequestValue($input, $post, 'device_id');
+        $deviceId = is_string($deviceValue) ? trim($deviceValue) : '';
+        if ($deviceId === '' || strlen($deviceId) > 128) {
+            return array(400, array('error' => 1, 'message' => 'Device ID required'));
+        }
+
+        $remoteAddress = isset($_SERVER['REMOTE_ADDR']) ? trim($_SERVER['REMOTE_ADDR']) : '';
+        if (filter_var($remoteAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            $ipAddress = $remoteAddress;
+        }
+    }
     list($sessionStatus, $token) = orderadminAuthCreateSession(
         $connection,
         $userId,
-        $principalType
+        $principalType,
+        $deviceId,
+        $ipAddress
     );
     if ($sessionStatus !== 200) {
         $message = $sessionStatus === 409
@@ -168,6 +201,88 @@ function orderadminAuthLogin($connection, $input, $post)
         'token' => $token,
         'user_id' => $userId,
     ));
+}
+
+function orderadminAuthRegisterPush($connection, $input, $post)
+{
+    if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+        return array(405, array('ok' => false, 'error' => 'POST required'));
+    }
+
+    $token = orderadminAuthGetBearerToken();
+    if ($token === null) {
+        return array(401, array('ok' => false, 'error' => 'Bearer token required'));
+    }
+
+    $type = orderadminAuthRequestValue($input, $post, 'type');
+    $type = is_string($type) ? trim($type) : '';
+    $userId = filter_var(
+        orderadminAuthRequestValue($input, $post, 'id'),
+        FILTER_VALIDATE_INT,
+        array('options' => array('min_range' => 1))
+    );
+    $uuid = orderadminAuthRequestValue($input, $post, 'uuid');
+    $uuid = is_string($uuid) ? trim($uuid) : '';
+    if (!in_array($type, array('a', 'c'), true) || $userId === false
+        || $uuid === '' || strlen($uuid) > 64
+    ) {
+        return array(400, array('ok' => false, 'error' => 'Invalid push registration'));
+    }
+
+    try {
+        $lookup = $connection->prepare(
+            'SELECT user_id, principal_type FROM sys_token WHERE token = ? LIMIT 1'
+        );
+        if (!$lookup) {
+            return array(500, array('ok' => false, 'error' => 'Push registration unavailable'));
+        }
+        $lookup->bind_param('s', $token);
+        if (!$lookup->execute()) {
+            $lookup->close();
+            return array(500, array('ok' => false, 'error' => 'Push registration unavailable'));
+        }
+        $result = $lookup->get_result();
+        $session = $result ? $result->fetch_assoc() : false;
+        $lookup->close();
+        if (
+            !$session
+            || (int) $session['user_id'] !== (int) $userId
+            || $session['principal_type'] !== $type
+        ) {
+            return array(403, array('ok' => false, 'error' => 'Token user mismatch'));
+        }
+
+        $ipValue = orderadminAuthRequestValue($input, $post, 'last_ip');
+        $lastIp = is_string($ipValue) && filter_var(trim($ipValue), FILTER_VALIDATE_IP)
+            ? trim($ipValue)
+            : null;
+        $deviceValue = orderadminAuthRequestValue($input, $post, 'last_device');
+        $lastDevice = is_string($deviceValue) && trim($deviceValue) !== ''
+            ? substr(trim($deviceValue), 0, 255)
+            : null;
+
+        $statement = $connection->prepare(
+            'INSERT INTO push_client (`type`, id, uuid, last_ip, last_device) '
+            . 'VALUES (?, ?, ?, ?, ?) '
+            . 'ON DUPLICATE KEY UPDATE '
+            . 'last_ip = COALESCE(VALUES(last_ip), last_ip), '
+            . 'last_device = COALESCE(VALUES(last_device), last_device)'
+        );
+        if (!$statement) {
+            return array(500, array('ok' => false, 'error' => 'Push registration unavailable'));
+        }
+        $statement->bind_param('sisss', $type, $userId, $uuid, $lastIp, $lastDevice);
+        $saved = $statement->execute();
+        $statement->close();
+        if (!$saved) {
+            return array(500, array('ok' => false, 'error' => 'Push registration failed'));
+        }
+    } catch (Throwable $error) {
+        error_log('API push registration failed: ' . $error->getMessage());
+        return array(500, array('ok' => false, 'error' => 'Push registration failed'));
+    }
+
+    return array(200, array('ok' => true));
 }
 
 function orderadminAuthGetBearerToken()
@@ -248,13 +363,21 @@ function orderadminAuthLogout($connection, $input, $post)
         return array(401, array('error' => 1, 'message' => 'Bearer token required'));
     }
 
-    $deviceUuid = orderadminAuthRequestValue($input, $post, 'device_id');
+    $deviceUuid = orderadminAuthRequestValue($input, $post, 'uuid');
     if (!is_string($deviceUuid) || trim($deviceUuid) === '') {
-        $deviceUuid = orderadminAuthRequestValue($input, $post, 'uuid');
+        $deviceUuid = orderadminAuthRequestValue($input, $post, 'push_uuid');
+    }
+    if (!is_string($deviceUuid) || trim($deviceUuid) === '') {
+        $deviceUuid = orderadminAuthRequestValue($input, $post, 'device_id');
     }
     $deviceUuid = is_string($deviceUuid) ? trim($deviceUuid) : '';
     if ($deviceUuid === '' || strlen($deviceUuid) > 64) {
         return array(400, array('error' => 1, 'message' => 'Device UUID required'));
+    }
+    $lastDevice = orderadminAuthRequestValue($input, $post, 'last_device');
+    $lastDevice = is_string($lastDevice) ? trim($lastDevice) : '';
+    if (strlen($lastDevice) > 128) {
+        return array(400, array('error' => 1, 'message' => 'Invalid device ID'));
     }
 
     $requestedType = orderadminAuthRequestValue($input, $post, 'type');
@@ -360,14 +483,23 @@ function orderadminAuthLogout($connection, $input, $post)
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
 
-        $statusSql = $principalType === 'c'
-            ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-            : 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+        if ($principalType === 'c') {
+            $statusSql = 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?';
+        } elseif ($lastDevice !== '') {
+            $statusSql = 'UPDATE sys_user SET last_login = NULL, u_last_logout_time = NOW() '
+                . 'WHERE id = ? AND last_device = ?';
+        } else {
+            $statusSql = 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+        }
         $status = $connection->prepare($statusSql);
         if (!$status) {
             return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
-        $status->bind_param('i', $userId);
+        if ($principalType === 'a' && $lastDevice !== '') {
+            $status->bind_param('is', $userId, $lastDevice);
+        } else {
+            $status->bind_param('i', $userId);
+        }
         $updated = $status->execute();
         $status->close();
         if (!$updated) {

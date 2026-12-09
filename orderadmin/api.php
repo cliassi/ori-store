@@ -127,10 +127,10 @@ function orderadminAppendAdminLoginAudit($statusCode, array $response)
   }
 }
 
-$actions = ['home', 'products', 'product', 'products_variances', 'variance_detail', 'checkpin', 'login', 'customer-session', 'logout'];
+$actions = ['home', 'products', 'product', 'products_variances', 'variance_detail', 'checkpin', 'login', 'push-login', 'customer-session', 'logout'];
 $action = isset($get->action) ? $get->action : 'home';
 $response = [];
-if ($action === 'login' || $action === 'customer-session' || $action === 'logout') {
+if ($action === 'login' || $action === 'push-login' || $action === 'customer-session' || $action === 'logout') {
   header('Content-Type: application/json; charset=utf-8');
   header('Cache-Control: no-store');
 }
@@ -239,6 +239,12 @@ if (in_array($action, $actions)) {
       if ($isAdminLogin) {
         orderadminAppendAdminLoginAudit($statusCode, $response);
       }
+    }
+      break;
+
+    case 'push-login': {
+      list($statusCode, $response) = orderadminAuthRegisterPush($c, $input, $post);
+      http_response_code($statusCode);
     }
       break;
 
