@@ -78,6 +78,25 @@ if ((int) uid() === 1 && isset($post->mobile_logout_user)) {
 							error_log('Admin mobile lock release failed: ' . $release->error);
 						}
 						$release->close();
+
+						if ($released) {
+							$pushCleanup = $c->prepare(
+								"DELETE FROM push_client WHERE `type` = 'a' AND id = ?"
+							);
+							if ($pushCleanup) {
+								$pushCleanup->bind_param('i', $targetUserId);
+								$pushCleanupSucceeded = $pushCleanup->execute();
+								if (!$pushCleanupSucceeded) {
+									error_log('Admin mobile push cleanup failed: ' . $pushCleanup->error);
+								}
+								$pushCleanup->close();
+								$released = $pushCleanupSucceeded;
+							} else {
+								error_log('Admin mobile push cleanup prepare failed: ' . $c->error);
+								$released = false;
+							}
+						}
+
 						$mobileLogoutMessage = $released
 							? 'User mobile session logged out.'
 							: 'Mobile logout could not be completed.';

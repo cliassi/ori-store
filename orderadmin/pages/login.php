@@ -62,16 +62,27 @@ function orderadminAuthCreateSession(
             return array(500, null);
         }
 
+        $stableMobileDeviceId = $principalType === 'a'
+            && is_string($deviceId)
+            && preg_match(
+                '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i',
+                $deviceId
+            ) === 1;
         if ($principalType === 'c') {
             $claimSql = 'UPDATE customer
                SET login_time = NOW(), logout_time = NULL
                WHERE id = ? AND can_login = 1 AND login_time IS NULL';
-        } elseif (is_string($deviceId) && $deviceId !== '') {
+        } elseif ($stableMobileDeviceId) {
             $claimSql = 'UPDATE sys_user
                SET last_login = NOW(), last_ip = ?, last_device = ?,
                    u_last_login_time = NOW()
                WHERE id = ? AND u_status = 1
                  AND (last_login IS NULL OR last_device = ?)';
+        } elseif (is_string($deviceId) && $deviceId !== '') {
+            $claimSql = 'UPDATE sys_user
+               SET last_login = NOW(), last_ip = ?, last_device = ?,
+                   u_last_login_time = NOW()
+               WHERE id = ? AND u_status = 1 AND last_login IS NULL';
         } else {
             $claimSql = 'UPDATE sys_user
                SET u_loggedin = 1, u_last_login_time = NOW()
@@ -82,8 +93,10 @@ function orderadminAuthCreateSession(
             error_log('Orderadmin login claim prepare failed: ' . $connection->error);
             throw new RuntimeException('Could not prepare login claim.');
         }
-        if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+        if ($stableMobileDeviceId) {
             $claim->bind_param('ssis', $ipAddress, $deviceId, $userId, $deviceId);
+        } elseif ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+            $claim->bind_param('ssi', $ipAddress, $deviceId, $userId);
         } else {
             $claim->bind_param('i', $userId);
         }
@@ -96,7 +109,7 @@ function orderadminAuthCreateSession(
         }
         if ($affectedRows < 1) {
             $sameDeviceSession = false;
-            if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+            if ($stableMobileDeviceId) {
                 $check = $connection->prepare(
                     'SELECT id FROM sys_user WHERE id = ? AND u_status = 1 '
                     . 'AND last_login IS NOT NULL AND last_device = ? LIMIT 1'
@@ -603,21 +616,6 @@ function orderadminAuthLogout($connection, $input, $post)
             }
         }
 
-        if ($deviceUuid !== '') {
-            $removeDevice = $connection->prepare(
-                'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
-            );
-            if (!$removeDevice) {
-                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-            }
-            $removeDevice->bind_param('sis', $principalType, $userId, $deviceUuid);
-            $deviceRemoved = $removeDevice->execute();
-            $removeDevice->close();
-            if (!$deviceRemoved) {
-                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-            }
-        }
-
         if ($principalType === 'c') {
             $statusSql = 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?';
         } elseif ($lastDevice !== '') {
@@ -642,6 +640,19 @@ function orderadminAuthLogout($connection, $input, $post)
         }
         if ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1) {
             return array(403, array('error' => 1, 'message' => 'Admin device session mismatch'));
+        }
+
+        $removeSubscriptions = $connection->prepare(
+            'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+        );
+        if (!$removeSubscriptions) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        }
+        $removeSubscriptions->bind_param('si', $principalType, $userId);
+        $subscriptionsRemoved = $removeSubscriptions->execute();
+        $removeSubscriptions->close();
+        if (!$subscriptionsRemoved) {
+            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
         }
 
         $delete = $connection->prepare('DELETE FROM sys_token WHERE token = ? AND user_id = ?');

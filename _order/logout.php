@@ -166,36 +166,6 @@ try {
         }
     }
 
-    $subscriptionRemoved = false;
-    if ($deviceUuid !== '' || $userType === 'c') {
-        if ($deviceUuid === '') {
-            $statement = $c->prepare(
-                'DELETE FROM push_client WHERE `type` = ? AND id = ?'
-            );
-        } else {
-            $statement = $c->prepare(
-                'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
-            );
-        }
-        if (!$statement) {
-            throw new RuntimeException('Could not prepare device logout: ' . $c->error);
-        }
-        if ($deviceUuid === '') {
-            $statement->bind_param('si', $userType, $userId);
-        } else {
-            $statement->bind_param('sis', $userType, $userId, $deviceUuid);
-        }
-        if (!$statement->execute()) {
-            throw new RuntimeException('Could not remove device subscription: ' . $statement->error);
-        }
-        $subscriptionRemoved = $statement->affected_rows > 0;
-        $statement->close();
-    }
-
-    if ($deviceUuid !== '' && !$subscriptionRemoved && $userType !== 'a') {
-        $respond(404, ['ok' => false, 'error' => 'No matching user device was registered.']);
-    }
-
     $logoutSql = $userType === 'c'
         ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
         : 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
@@ -217,6 +187,18 @@ try {
     if ($userType === 'a' && $affectedRows < 1) {
         $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
     }
+
+    $statement = $c->prepare(
+        'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+    );
+    if (!$statement) {
+        throw new RuntimeException('Could not prepare push subscription cleanup: ' . $c->error);
+    }
+    $statement->bind_param('si', $userType, $userId);
+    if (!$statement->execute()) {
+        throw new RuntimeException('Could not remove push subscriptions: ' . $statement->error);
+    }
+    $statement->close();
 
     if ($userType === 'a') {
         $statement = $c->prepare(

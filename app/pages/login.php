@@ -35,6 +35,20 @@ if(isset($get->logout)){
     } else {
       error_log('User login-state logout prepare failed: ' . $c->error);
     }
+
+    $pushType = 'a';
+    $pushCleanup = $c->prepare(
+      'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+    );
+    if ($pushCleanup) {
+      $pushCleanup->bind_param('si', $pushType, $loggedOutUserId);
+      if (!$pushCleanup->execute()) {
+        error_log('User push-subscription logout cleanup failed: ' . $pushCleanup->error);
+      }
+      $pushCleanup->close();
+    } else {
+      error_log('User push-subscription logout cleanup prepare failed: ' . $c->error);
+    }
   }
   $_SESSION[ROOT.'_loggedin'] = false;
   unset($_SESSION[ROOT.'_loggedin']);
