@@ -23,34 +23,14 @@ $historyItems = select("SELECT i.id invoice_id, i.invoice_date,
   ORDER BY i.invoice_date DESC, i.id DESC, ii.id DESC");
 while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
   $invoiceId = (int)$row->invoice_id;
-  $dateKey = $row->invoice_date ? (string)$row->invoice_date : 'undated';
+  $dateValue = trim((string)$row->invoice_date);
+  $dateKey = $dateValue !== '' ? substr($dateValue, 0, 10) : 'undated';
   $customerName = trim((string)$row->customer_name);
   if ($customerName === '') {
     $customerName = trim((string)$row->customer_contact);
   }
   if ($customerName === '') {
     $customerName = 'Walk-in';
-  }
-  if (!isset($invoices[$dateKey])) {
-    $invoices[$dateKey] = (object) [
-      'date' => $row->invoice_date,
-      'customer_name' => $customerName,
-      'customer_contact' => trim((string)$row->customer_contact),
-      'customer_mobile' => trim((string)$row->customer_mobile),
-      'customer_city' => trim((string)$row->customer_city),
-      'assignees' => [],
-      'items' => [],
-      'total' => 0,
-      'item_count' => 0,
-      'assigned_count' => 0,
-      'collected_count' => 0,
-      'delivered_count' => 0,
-      'progress_stage' => 1,
-    ];
-  }
-  $name = trim((string)$row->particulars);
-  if ($name === '') {
-    $name = trim((string)$row->description);
   }
   $qty = (float)$row->quantity;
   $price = (float)$row->price;
@@ -60,14 +40,30 @@ while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
   $isDelivered = $qty > 0 && (float)$row->delivered >= $qty;
   $isCollected = !empty($row->collected_at) || !empty($row->collected_in_stock) || $isDelivered;
   $isAssigned = $assignedTo !== '' || !empty($row->assigned_at) || $isCollected;
-  if ($assignedTo !== '') {
-    $invoices[$dateKey]->assignees[$assignedTo] = $assignedPhone;
+  $progressStage = $isDelivered ? 4 : ($isCollected ? 3 : ($isAssigned ? 2 : 1));
+  $groupKey = 'invoice-' . $dateKey . '-' . $progressStage;
+
+  if (!isset($invoices[$groupKey])) {
+    $invoices[$groupKey] = (object) [
+      'date' => $dateKey,
+      'customer_name' => $customerName,
+      'customer_contact' => trim((string)$row->customer_contact),
+      'customer_mobile' => trim((string)$row->customer_mobile),
+      'customer_city' => trim((string)$row->customer_city),
+      'assignees' => [],
+      'items' => [],
+      'total' => 0,
+      'progress_stage' => $progressStage,
+    ];
   }
-  $invoices[$dateKey]->item_count++;
-  $invoices[$dateKey]->assigned_count += $isAssigned ? 1 : 0;
-  $invoices[$dateKey]->collected_count += $isCollected ? 1 : 0;
-  $invoices[$dateKey]->delivered_count += $isDelivered ? 1 : 0;
-  $invoices[$dateKey]->items[] = (object) [
+  $name = trim((string)$row->particulars);
+  if ($name === '') {
+    $name = trim((string)$row->description);
+  }
+  if ($assignedTo !== '') {
+    $invoices[$groupKey]->assignees[$assignedTo] = $assignedPhone;
+  }
+  $invoices[$groupKey]->items[] = (object) [
     'invoice_id' => $invoiceId,
     'reference_prefix' => 'INV',
     'name' => $name,
@@ -75,7 +71,7 @@ while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
     'price' => $price,
     'total' => $total,
   ];
-  $invoices[$dateKey]->total += $total;
+  $invoices[$groupKey]->total += $total;
 }
 $pendingOrders = select("SELECT co.id order_id, co.invoice_date, co.created_at,
     c.company customer_name, c.contact customer_contact, c.mobile customer_mobile, c.city customer_city,
@@ -93,7 +89,9 @@ $pendingOrders = select("SELECT co.id order_id, co.invoice_date, co.created_at,
   ORDER BY co.invoice_date DESC, co.id DESC, coi.id DESC");
 while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
   $orderId = (int)$row->order_id;
-  $orderKey = 'pending-' . $orderId;
+  $orderDate = trim((string)($row->invoice_date ?: $row->created_at));
+  $dateKey = $orderDate !== '' ? substr($orderDate, 0, 10) : 'undated';
+  $orderKey = 'pending-' . $dateKey;
   $customerName = trim((string)$row->customer_name);
   if ($customerName === '') {
     $customerName = trim((string)$row->customer_contact);
@@ -103,7 +101,7 @@ while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
   }
   if (!isset($invoices[$orderKey])) {
     $invoices[$orderKey] = (object) [
-      'date' => $row->invoice_date ?: $row->created_at,
+      'date' => $dateKey,
       'customer_name' => $customerName,
       'customer_contact' => trim((string)$row->customer_contact),
       'customer_mobile' => trim((string)$row->customer_mobile),
@@ -111,10 +109,6 @@ while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
       'assignees' => [],
       'items' => [],
       'total' => 0,
-      'item_count' => 0,
-      'assigned_count' => 0,
-      'collected_count' => 0,
-      'delivered_count' => 0,
       'progress_stage' => 1,
       'is_pending' => true,
     ];
@@ -134,28 +128,25 @@ while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
     'price' => $price,
     'total' => $total,
   ];
-  $invoices[$orderKey]->item_count++;
   $invoices[$orderKey]->total += $total;
 }
 uasort($invoices, function ($left, $right) {
-  $leftDate = strtotime((string)$left->date) ?: 0;
-  $rightDate = strtotime((string)$right->date) ?: 0;
-  if ($leftDate === $rightDate) {
-    return 0;
+  $leftDate = strtotime(substr((string)$left->date, 0, 10)) ?: 0;
+  $rightDate = strtotime(substr((string)$right->date, 0, 10)) ?: 0;
+  if ($leftDate !== $rightDate) {
+    return $leftDate < $rightDate ? 1 : -1;
   }
-  return $leftDate < $rightDate ? 1 : -1;
+
+  if ($left->progress_stage !== $right->progress_stage) {
+    return $left->progress_stage < $right->progress_stage ? -1 : 1;
+  }
+  $leftIsPending = !empty($left->is_pending);
+  $rightIsPending = !empty($right->is_pending);
+  if ($leftIsPending !== $rightIsPending) {
+    return $leftIsPending ? -1 : 1;
+  }
+  return 0;
 });
-foreach ($invoices as $invoice) {
-  if ($invoice->item_count > 0 && $invoice->assigned_count === $invoice->item_count) {
-    $invoice->progress_stage = 2;
-  }
-  if ($invoice->item_count > 0 && $invoice->collected_count === $invoice->item_count) {
-    $invoice->progress_stage = 3;
-  }
-  if ($invoice->item_count > 0 && $invoice->delivered_count === $invoice->item_count) {
-    $invoice->progress_stage = 4;
-  }
-}
 $visibleInvoices = [];
 $lastDeliveredInvoice = null;
 foreach ($invoices as $invoiceKey => $invoice) {
