@@ -110,6 +110,12 @@ if (METHOD == 'add') {
             [$logoutCustomerId, bid()]
           );
           $updated = $logoutTime !== '';
+          if ($updated) {
+            R::exec(
+              'DELETE FROM push_client WHERE `type` = ? AND id = ?',
+              ['c', $logoutCustomerId]
+            );
+          }
           $responseCode = $updated ? 200 : 500;
         } else {
           $responseCode = 404;
