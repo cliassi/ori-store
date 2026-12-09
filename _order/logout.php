@@ -51,8 +51,11 @@ $respond = function ($statusCode, array $body) {
     exit;
 };
 
-if ($userId === false || !in_array($userType, ['a', 'c'], true) || $deviceUuid === '' || strlen($deviceUuid) > 64) {
-    $respond(400, ['ok' => false, 'error' => 'User type, id, and device UUID are required.']);
+if ($userId === false || !in_array($userType, ['a', 'c'], true)) {
+    $respond(400, ['ok' => false, 'error' => 'User type and id are required.']);
+}
+if (strlen($deviceUuid) > 64) {
+    $respond(400, ['ok' => false, 'error' => 'Device UUID is invalid.']);
 }
 
 if (!isset($c) || !is_object($c) || !method_exists($c, 'prepare')) {
@@ -60,20 +63,30 @@ if (!isset($c) || !is_object($c) || !method_exists($c, 'prepare')) {
 }
 
 try {
-    $statement = $c->prepare(
-        'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
-    );
+    if ($deviceUuid === '') {
+        $statement = $c->prepare(
+            'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+        );
+    } else {
+        $statement = $c->prepare(
+            'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+        );
+    }
     if (!$statement) {
         throw new RuntimeException('Could not prepare device logout: ' . $c->error);
     }
-    $statement->bind_param('sis', $userType, $userId, $deviceUuid);
+    if ($deviceUuid === '') {
+        $statement->bind_param('si', $userType, $userId);
+    } else {
+        $statement->bind_param('sis', $userType, $userId, $deviceUuid);
+    }
     if (!$statement->execute()) {
         throw new RuntimeException('Could not remove device subscription: ' . $statement->error);
     }
     $subscriptionRemoved = $statement->affected_rows > 0;
     $statement->close();
 
-    if (!$subscriptionRemoved) {
+    if ($deviceUuid !== '' && !$subscriptionRemoved) {
         $respond(404, ['ok' => false, 'error' => 'No matching user device was registered.']);
     }
 
