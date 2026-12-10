@@ -68,10 +68,20 @@ function orderadminAuthCreateSession(
                 '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i',
                 $deviceId
             ) === 1;
+        $multiDeviceAdmin = $principalType === 'a'
+            && (int) $userId === 1
+            && is_string($deviceId)
+            && $deviceId !== '';
         if ($principalType === 'c') {
             $claimSql = 'UPDATE customer
                SET login_time = NOW(), logout_time = NULL
                WHERE id = ? AND can_login = 1 AND login_time IS NULL';
+        } elseif ($multiDeviceAdmin) {
+            // ID 1's typed tokens track sessions; these columns are login metadata only.
+            $claimSql = 'UPDATE sys_user
+               SET last_login = NOW(), last_ip = ?, last_device = ?,
+                   u_last_login_time = NOW()
+               WHERE id = ? AND u_status = 1';
         } elseif ($stableMobileDeviceId) {
             $claimSql = 'UPDATE sys_user
                SET last_login = NOW(), last_ip = ?, last_device = ?,
@@ -93,7 +103,9 @@ function orderadminAuthCreateSession(
             error_log('Orderadmin login claim prepare failed: ' . $connection->error);
             throw new RuntimeException('Could not prepare login claim.');
         }
-        if ($stableMobileDeviceId) {
+        if ($multiDeviceAdmin) {
+            $claim->bind_param('ssi', $ipAddress, $deviceId, $userId);
+        } elseif ($stableMobileDeviceId) {
             $claim->bind_param('ssis', $ipAddress, $deviceId, $userId, $deviceId);
         } elseif ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
             $claim->bind_param('ssi', $ipAddress, $deviceId, $userId);
@@ -109,7 +121,22 @@ function orderadminAuthCreateSession(
         }
         if ($affectedRows < 1) {
             $sameDeviceSession = false;
-            if ($stableMobileDeviceId) {
+            if ($multiDeviceAdmin) {
+                $check = $connection->prepare(
+                    'SELECT id FROM sys_user WHERE id = 1 AND u_status = 1 LIMIT 1'
+                );
+                if (!$check) {
+                    throw new RuntimeException('Could not prepare ID 1 login verification.');
+                }
+                if (!$check->execute()) {
+                    $checkError = $check->error;
+                    $check->close();
+                    throw new RuntimeException('Could not verify ID 1 login: ' . $checkError);
+                }
+                $result = $check->get_result();
+                $sameDeviceSession = $result && $result->fetch_assoc();
+                $check->close();
+            } elseif ($stableMobileDeviceId) {
                 $check = $connection->prepare(
                     'SELECT id FROM sys_user WHERE id = ? AND u_status = 1 '
                     . 'AND last_login IS NOT NULL AND last_device = ? LIMIT 1'
@@ -128,7 +155,12 @@ function orderadminAuthCreateSession(
             }
         }
 
-        if ($principalType === 'a' && is_string($deviceId) && $deviceId !== '') {
+        if (
+            $principalType === 'a'
+            && (int) $userId !== 1
+            && is_string($deviceId)
+            && $deviceId !== ''
+        ) {
             $revoke = $connection->prepare(
                 "DELETE FROM sys_token WHERE user_id = ? AND principal_type = 'a' AND token <> ?"
             );
@@ -442,8 +474,10 @@ function orderadminAuthCheckMobileSession($connection, $get)
                 WHERE t.token = ?
                   AND t.principal_type = 'a'
                   AND u.u_status = 1
-                  AND u.last_login IS NOT NULL
-                  AND u.last_device IS NOT NULL
+                  AND (u.id = 1 OR (
+                      u.last_login IS NOT NULL
+                      AND u.last_device IS NOT NULL
+                  ))
                 LIMIT 1";
     }
 
@@ -483,10 +517,12 @@ function orderadminAuthLogout($connection, $input, $post)
         return array(401, array('error' => 1, 'message' => 'Bearer token required'));
     }
 
-    $deviceUuid = orderadminAuthRequestValue($input, $post, 'uuid');
-    if (!is_string($deviceUuid) || trim($deviceUuid) === '') {
-        $deviceUuid = orderadminAuthRequestValue($input, $post, 'push_uuid');
+    $explicitPushUuid = orderadminAuthRequestValue($input, $post, 'uuid');
+    if (!is_string($explicitPushUuid) || trim($explicitPushUuid) === '') {
+        $explicitPushUuid = orderadminAuthRequestValue($input, $post, 'push_uuid');
     }
+    $explicitPushUuid = is_string($explicitPushUuid) ? trim($explicitPushUuid) : '';
+    $deviceUuid = $explicitPushUuid;
     if (!is_string($deviceUuid) || trim($deviceUuid) === '') {
         $deviceUuid = orderadminAuthRequestValue($input, $post, 'device_id');
     }
@@ -591,7 +627,7 @@ function orderadminAuthLogout($connection, $input, $post)
     }
 
     try {
-        if ($principalType === 'a') {
+        if ($principalType === 'a' && $userId !== 1) {
             $activeCheck = $connection->prepare(
                 'SELECT last_device FROM sys_user '
                 . 'WHERE id = ? AND u_status = 1 AND last_login IS NOT NULL LIMIT 1'
@@ -616,43 +652,62 @@ function orderadminAuthLogout($connection, $input, $post)
             }
         }
 
-        if ($principalType === 'c') {
-            $statusSql = 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?';
-        } elseif ($lastDevice !== '') {
-            $statusSql = 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
-        } else {
-            $statusSql = 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
-        }
-        $status = $connection->prepare($statusSql);
-        if (!$status) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-        }
-        if ($principalType === 'a' && $lastDevice !== '') {
-            $status->bind_param('is', $userId, $lastDevice);
-        } else {
-            $status->bind_param('i', $userId);
-        }
-        $updated = $status->execute();
-        $affectedRows = $status->affected_rows;
-        $status->close();
-        if (!$updated) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-        }
-        if ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1) {
-            return array(403, array('error' => 1, 'message' => 'Admin device session mismatch'));
+        if ($principalType !== 'a' || $userId !== 1) {
+            if ($principalType === 'c') {
+                $statusSql = 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?';
+            } elseif ($lastDevice !== '') {
+                $statusSql = 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
+            } else {
+                $statusSql = 'UPDATE sys_user SET u_loggedin = 0, u_last_logout_time = NOW() WHERE id = ?';
+            }
+            $status = $connection->prepare($statusSql);
+            if (!$status) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            if ($principalType === 'a' && $lastDevice !== '') {
+                $status->bind_param('is', $userId, $lastDevice);
+            } else {
+                $status->bind_param('i', $userId);
+            }
+            $updated = $status->execute();
+            $affectedRows = $status->affected_rows;
+            $status->close();
+            if (!$updated) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            if ($principalType === 'a' && $lastDevice !== '' && $affectedRows < 1) {
+                return array(403, array('error' => 1, 'message' => 'Admin device session mismatch'));
+            }
         }
 
-        $removeSubscriptions = $connection->prepare(
-            'DELETE FROM push_client WHERE `type` = ? AND id = ?'
-        );
-        if (!$removeSubscriptions) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
-        }
-        $removeSubscriptions->bind_param('si', $principalType, $userId);
-        $subscriptionsRemoved = $removeSubscriptions->execute();
-        $removeSubscriptions->close();
-        if (!$subscriptionsRemoved) {
-            return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+        if ($principalType === 'a' && $userId === 1) {
+            if ($explicitPushUuid !== '') {
+                $removeSubscriptions = $connection->prepare(
+                    'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+                );
+                if (!$removeSubscriptions) {
+                    return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+                }
+                $removeSubscriptions->bind_param('sis', $principalType, $userId, $explicitPushUuid);
+                $subscriptionsRemoved = $removeSubscriptions->execute();
+                $removeSubscriptions->close();
+                if (!$subscriptionsRemoved) {
+                    return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+                }
+            }
+        } else {
+            $removeSubscriptions = $connection->prepare(
+                'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+            );
+            if (!$removeSubscriptions) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
+            $removeSubscriptions->bind_param('si', $principalType, $userId);
+            $subscriptionsRemoved = $removeSubscriptions->execute();
+            $removeSubscriptions->close();
+            if (!$subscriptionsRemoved) {
+                return array(500, array('error' => 1, 'message' => 'Logout unavailable'));
+            }
         }
 
         $delete = $connection->prepare('DELETE FROM sys_token WHERE token = ? AND user_id = ?');

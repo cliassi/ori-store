@@ -62,9 +62,26 @@ $userType = isset($request['type']) && is_scalar($request['type'])
 $deviceUuid = isset($request['uuid']) && is_scalar($request['uuid'])
     ? trim((string) $request['uuid'])
     : (isset($request['device_id']) && is_scalar($request['device_id']) ? trim((string) $request['device_id']) : '');
+$explicitPushUuid = isset($request['uuid']) && is_scalar($request['uuid'])
+    ? trim((string) $request['uuid'])
+    : '';
 $lastDevice = isset($request['last_device']) && is_scalar($request['last_device'])
     ? trim((string) $request['last_device'])
     : '';
+if (
+    $explicitPushUuid === ''
+    && in_array($userType, ['a', 'c'], true)
+    && isset($_COOKIE['push_device_uuid_' . $userType])
+) {
+    $explicitPushUuid = trim((string) $_COOKIE['push_device_uuid_' . $userType]);
+}
+if (
+    $explicitPushUuid === ''
+    && isset($_COOKIE['push_device_uuid'], $_COOKIE['push_device_type'])
+    && (string) $_COOKIE['push_device_type'] === $userType
+) {
+    $explicitPushUuid = trim((string) $_COOKIE['push_device_uuid']);
+}
 if (
     $deviceUuid === ''
     && in_array($userType, ['a', 'c'], true)
@@ -144,61 +161,81 @@ try {
             $respond(403, ['ok' => false, 'error' => 'Admin token mismatch.']);
         }
 
-        $statement = $c->prepare(
-            'SELECT last_device FROM sys_user WHERE id = ? AND last_login IS NOT NULL'
-        );
+        if ((int) $userId !== 1) {
+            $statement = $c->prepare(
+                'SELECT last_device FROM sys_user WHERE id = ? AND last_login IS NOT NULL'
+            );
+            if (!$statement) {
+                throw new RuntimeException('Could not prepare admin session check: ' . $c->error);
+            }
+            $statement->bind_param('i', $userId);
+            if (!$statement->execute()) {
+                throw new RuntimeException('Could not check admin session: ' . $statement->error);
+            }
+            $result = $statement->get_result();
+            $activeSession = $result ? $result->fetch_assoc() : false;
+            $statement->close();
+            if (
+                !$activeSession
+                || !is_string($activeSession['last_device'])
+                || !hash_equals($activeSession['last_device'], $lastDevice)
+            ) {
+                $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
+            }
+        }
+    }
+
+    if ($userType !== 'a' || (int) $userId !== 1) {
+        $logoutSql = $userType === 'c'
+            ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
+            : 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
+        $statement = $c->prepare($logoutSql);
         if (!$statement) {
-            throw new RuntimeException('Could not prepare admin session check: ' . $c->error);
+            throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
         }
-        $statement->bind_param('i', $userId);
-        if (!$statement->execute()) {
-            throw new RuntimeException('Could not check admin session: ' . $statement->error);
+        if ($userType === 'c') {
+            $statement->bind_param('i', $userId);
+        } else {
+            $statement->bind_param('is', $userId, $lastDevice);
         }
-        $result = $statement->get_result();
-        $activeSession = $result ? $result->fetch_assoc() : false;
+        $updated = $statement->execute();
+        $affectedRows = $statement->affected_rows;
+        if (!$updated) {
+            throw new RuntimeException('Could not update user logout time: ' . $statement->error);
+        }
         $statement->close();
-        if (
-            !$activeSession
-            || !is_string($activeSession['last_device'])
-            || !hash_equals($activeSession['last_device'], $lastDevice)
-        ) {
+        if ($userType === 'a' && $affectedRows < 1) {
             $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
         }
     }
 
-    $logoutSql = $userType === 'c'
-        ? 'UPDATE customer SET logout_time = NOW(), login_time = NULL WHERE id = ?'
-        : 'UPDATE sys_user SET last_login = NULL WHERE id = ? AND last_device = ?';
-    $statement = $c->prepare($logoutSql);
-    if (!$statement) {
-        throw new RuntimeException('Could not prepare user logout update: ' . $c->error);
-    }
-    if ($userType === 'c') {
-        $statement->bind_param('i', $userId);
+    if ($userType === 'a' && (int) $userId === 1) {
+        if ($explicitPushUuid !== '') {
+            $statement = $c->prepare(
+                'DELETE FROM push_client WHERE `type` = ? AND id = ? AND uuid = ?'
+            );
+            if (!$statement) {
+                throw new RuntimeException('Could not prepare push subscription cleanup: ' . $c->error);
+            }
+            $statement->bind_param('sis', $userType, $userId, $explicitPushUuid);
+            if (!$statement->execute()) {
+                throw new RuntimeException('Could not remove push subscription: ' . $statement->error);
+            }
+            $statement->close();
+        }
     } else {
-        $statement->bind_param('is', $userId, $lastDevice);
+        $statement = $c->prepare(
+            'DELETE FROM push_client WHERE `type` = ? AND id = ?'
+        );
+        if (!$statement) {
+            throw new RuntimeException('Could not prepare push subscription cleanup: ' . $c->error);
+        }
+        $statement->bind_param('si', $userType, $userId);
+        if (!$statement->execute()) {
+            throw new RuntimeException('Could not remove push subscriptions: ' . $statement->error);
+        }
+        $statement->close();
     }
-    $updated = $statement->execute();
-    $affectedRows = $statement->affected_rows;
-    if (!$updated) {
-        throw new RuntimeException('Could not update user logout time: ' . $statement->error);
-    }
-    $statement->close();
-    if ($userType === 'a' && $affectedRows < 1) {
-        $respond(403, ['ok' => false, 'error' => 'Admin device session mismatch.']);
-    }
-
-    $statement = $c->prepare(
-        'DELETE FROM push_client WHERE `type` = ? AND id = ?'
-    );
-    if (!$statement) {
-        throw new RuntimeException('Could not prepare push subscription cleanup: ' . $c->error);
-    }
-    $statement->bind_param('si', $userType, $userId);
-    if (!$statement->execute()) {
-        throw new RuntimeException('Could not remove push subscriptions: ' . $statement->error);
-    }
-    $statement->close();
 
     if ($userType === 'a') {
         $statement = $c->prepare(
