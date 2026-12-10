@@ -20,7 +20,7 @@ $historyItems = select("SELECT i.id invoice_id, i.invoice_date,
   LEFT JOIN product_variance pv ON pv.id = ii.product_variance_id
   WHERE i.customer_id = $uid
     AND i.invoice_date >= '$historyStartDate'
-  ORDER BY i.invoice_date DESC, i.id DESC, ii.id DESC");
+  ORDER BY DATE(i.invoice_date) DESC, i.id DESC, ii.id DESC");
 while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
   $invoiceId = (int)$row->invoice_id;
   $dateValue = trim((string)$row->invoice_date);
@@ -40,8 +40,7 @@ while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
   $isDelivered = $qty > 0 && (float)$row->delivered >= $qty;
   $isCollected = !empty($row->collected_at) || !empty($row->collected_in_stock) || $isDelivered;
   $isAssigned = $assignedTo !== '' || !empty($row->assigned_at) || $isCollected;
-  $progressStage = $isDelivered ? 4 : ($isCollected ? 3 : ($isAssigned ? 2 : 1));
-  $groupKey = 'invoice-' . $dateKey . '-' . $progressStage;
+  $groupKey = 'invoice-' . $dateKey;
 
   if (!isset($invoices[$groupKey])) {
     $invoices[$groupKey] = (object) [
@@ -53,7 +52,11 @@ while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
       'assignees' => [],
       'items' => [],
       'total' => 0,
-      'progress_stage' => $progressStage,
+      'item_count' => 0,
+      'assigned_count' => 0,
+      'collected_count' => 0,
+      'delivered_count' => 0,
+      'progress_stage' => 1,
     ];
   }
   $name = trim((string)$row->particulars);
@@ -63,6 +66,10 @@ while ($historyItems && ($row = mysqli_fetch_object($historyItems))) {
   if ($assignedTo !== '') {
     $invoices[$groupKey]->assignees[$assignedTo] = $assignedPhone;
   }
+  $invoices[$groupKey]->item_count++;
+  $invoices[$groupKey]->assigned_count += $isAssigned ? 1 : 0;
+  $invoices[$groupKey]->collected_count += $isCollected ? 1 : 0;
+  $invoices[$groupKey]->delivered_count += $isDelivered ? 1 : 0;
   $invoices[$groupKey]->items[] = (object) [
     'invoice_id' => $invoiceId,
     'reference_prefix' => 'INV',
@@ -86,7 +93,7 @@ $pendingOrders = select("SELECT co.id order_id, co.invoice_date, co.created_at,
     AND LOWER(COALESCE(co.status, '')) NOT IN ('approved', 'ordered')
     AND co.deleted_at IS NULL
     AND coi.deleted_at IS NULL
-  ORDER BY co.invoice_date DESC, co.id DESC, coi.id DESC");
+  ORDER BY DATE(COALESCE(co.invoice_date, co.created_at)) DESC, co.id DESC, coi.id DESC");
 while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
   $orderId = (int)$row->order_id;
   $orderDate = trim((string)($row->invoice_date ?: $row->created_at));
@@ -129,6 +136,17 @@ while ($pendingOrders && ($row = mysqli_fetch_object($pendingOrders))) {
     'total' => $total,
   ];
   $invoices[$orderKey]->total += $total;
+}
+foreach ($invoices as $invoice) {
+  if (!empty($invoice->item_count) && $invoice->assigned_count === $invoice->item_count) {
+    $invoice->progress_stage = 2;
+  }
+  if (!empty($invoice->item_count) && $invoice->collected_count === $invoice->item_count) {
+    $invoice->progress_stage = 3;
+  }
+  if (!empty($invoice->item_count) && $invoice->delivered_count === $invoice->item_count) {
+    $invoice->progress_stage = 4;
+  }
 }
 uasort($invoices, function ($left, $right) {
   $leftDate = strtotime(substr((string)$left->date, 0, 10)) ?: 0;
