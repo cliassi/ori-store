@@ -393,7 +393,9 @@ $res = mysqli_query($c, $sql);
         <tbody>
           <?php
           if ($res && mysqli_num_rows($res) > 0) {
-            $serial = 1;
+            $groupSerial = 0;
+            $lastGroupKey = null;
+            $lastGroupToken = null;
             while ($row = mysqli_fetch_assoc($res)) {
               $orderDate = new DateTime($row['invoice_date']);
               $now = new DateTime();
@@ -403,21 +405,37 @@ $res = mysqli_query($c, $sql);
               $timePassed = ($days > 0) ? "{$days}d {$hours}h" : "{$hours}h";
               $orderId = (int)$row['id'];
               $custId = (int)$row['customer_id'];
-              $orderSerial = (int)$serial++;
               $isApproved = strtolower((string)$row['status']) === 'approved';
+              $groupKey = date('Y-m-d', strtotime($row['invoice_date'])) . ':' . $custId;
 
-              echo '<tr class="order-header-row"><th colspan="4" style="text-align:center; text-transform:uppercase; position:relative">';
-              echo '<span id="order-chevron-' . $orderId . '" class="material-icons order-toggle" data-order="' . $orderId . '" aria-expanded="true">expand_more</span>';
-              $whatsappIcon = '<a href="https://wa.me/' . $row['mobile'] . '" target="_blank" style="position:absolute;right: 30px;margin-top: 0px;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" style="width:18px; height:18px;"><path fill="rgb(34, 181, 94)" d="M476.9 161.1C435 119.1 379.2 96 319.9 96C197.5 96 97.9 195.6 97.9 318C97.9 357.1 108.1 395.3 127.5 429L96 544L213.7 513.1C246.1 530.8 282.6 540.1 319.8 540.1L319.9 540.1C442.2 540.1 544 440.5 544 318.1C544 258.8 518.8 203.1 476.9 161.1zM319.9 502.7C286.7 502.7 254.2 493.8 225.9 477L219.2 473L149.4 491.3L168 423.2L163.6 416.2C145.1 386.8 135.4 352.9 135.4 318C135.4 216.3 218.2 133.5 320 133.5C369.3 133.5 415.6 152.7 450.4 187.6C485.2 222.5 506.6 268.8 506.5 318.1C506.5 419.9 421.6 502.7 319.9 502.7zM421.1 364.5C415.6 361.7 388.3 348.3 383.2 346.5C378.1 344.6 374.4 343.7 370.7 349.3C367 354.9 356.4 367.3 353.1 371.1C349.9 374.8 346.6 375.3 341.1 372.5C308.5 356.2 287.1 343.4 265.6 306.5C259.9 296.7 271.3 297.4 281.9 276.2C283.7 272.5 282.8 269.3 281.4 266.5C280 263.7 268.9 236.4 264.3 225.3C259.8 214.5 255.2 216 251.8 215.8C248.6 215.6 244.9 215.6 241.2 215.6C237.5 215.6 231.5 217 226.4 222.5C221.3 228.1 207 241.5 207 268.8C207 296.1 226.9 322.5 229.6 326.2C232.4 329.9 268.7 385.9 324.4 410C359.6 425.2 373.4 426.5 391 423.9C401.7 422.3 423.8 410.5 428.4 397.5C433 384.5 433 373.4 431.6 371.1C430.3 368.6 426.6 367.2 421.1 364.5z"/></svg></a>';
-              echo '<a class="customer-link" href="?page=customer_details&id=' . $custId . '" style="cursor:pointer">' . htmlspecialchars(($row['company'] ?: 'Unknown')) . ' - <strong>' . htmlspecialchars(($row['contact'] ?: 'Unknown')) . '</strong></a>' . $whatsappIcon;
-              echo '<input type="checkbox" class="order-checkall" data-order="' . $orderId . '" style="float:right; margin-top:2px;" aria-label="select all">';
-              echo '<div class="order-meta">';
-              echo 'ORDER DATE: ' . htmlspecialchars(date('d/m/Y', strtotime($row['invoice_date']))) . '<br>';
-              echo 'TIME PASSED: ' . htmlspecialchars($timePassed) . '</div>';
-              echo '<div class="order-serial">' . $orderSerial . '</div>';
-              echo '</th></tr>';
+              if ($groupKey !== $lastGroupKey) {
+                if ($lastGroupToken !== null) {
+                  echo '<tr class="order-detail-row group-approve-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
+                }
+                $groupSerial++;
+                $groupToken = 'group-' . $groupSerial;
+                echo '<tr class="order-header-row"><th colspan="4" style="text-align:center; text-transform:uppercase; position:relative">';
+                echo '<span id="group-chevron-' . $groupSerial . '" class="material-icons group-toggle" data-group="' . $groupToken . '" aria-expanded="true" style="cursor:pointer; font-size:18px; vertical-align:middle; margin-top:4px; float:left; margin-left:-12px; padding:5px;">expand_more</span>';
+                $whatsappIcon = '<a href="https://wa.me/' . $row['mobile'] . '" target="_blank" style="position:absolute;right: 30px;margin-top: 0px;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" style="width:18px; height:18px;"><path fill="rgb(34, 181, 94)" d="M476.9 161.1C435 119.1 379.2 96 319.9 96C197.5 96 97.9 195.6 97.9 318C97.9 357.1 108.1 395.3 127.5 429L96 544L213.7 513.1C246.1 530.8 282.6 540.1 319.8 540.1L319.9 540.1C442.2 540.1 544 440.5 544 318.1C544 258.8 518.8 203.1 476.9 161.1zM319.9 502.7C286.7 502.7 254.2 493.8 225.9 477L219.2 473L149.4 491.3L168 423.2L163.6 416.2C145.1 386.8 135.4 352.9 135.4 318C135.4 216.3 218.2 133.5 320 133.5C369.3 133.5 415.6 152.7 450.4 187.6C485.2 222.5 506.6 268.8 506.5 318.1C506.5 419.9 421.6 502.7 319.9 502.7zM421.1 364.5C415.6 361.7 388.3 348.3 383.2 346.5C378.1 344.6 374.4 343.7 370.7 349.3C367 354.9 356.4 367.3 353.1 371.1C349.9 374.8 346.6 375.3 341.1 372.5C308.5 356.2 287.1 343.4 265.6 306.5C259.9 296.7 271.3 297.4 281.9 276.2C283.7 272.5 282.8 269.3 281.4 266.5C280 263.7 268.9 236.4 264.3 225.3C259.8 214.5 255.2 216 251.8 215.8C248.6 215.6 244.9 215.6 241.2 215.6C237.5 215.6 231.5 217 226.4 222.5C221.3 228.1 207 241.5 207 268.8C207 296.1 226.9 322.5 229.6 326.2C232.4 329.9 268.7 385.9 324.4 410C359.6 425.2 373.4 426.5 391 423.9C401.7 422.3 423.8 410.5 428.4 397.5C433 384.5 433 373.4 431.6 371.1C430.3 368.6 426.6 367.2 421.1 364.5z"/></svg></a>';
+                echo '<a class="customer-link" href="?page=customer_details&id=' . $custId . '" style="cursor:pointer">' . htmlspecialchars(($row['company'] ?: 'Unknown')) . ' - <strong>' . htmlspecialchars(($row['contact'] ?: 'Unknown')) . '</strong></a>' . $whatsappIcon;
+                echo '<input type="checkbox" class="group-checkall" data-group="' . $groupToken . '" style="float:right; margin-top:2px;" aria-label="select all">';
+                echo '<div class="order-meta">';
+                echo 'ORDER DATE: ' . htmlspecialchars(date('d/m/Y', strtotime($row['invoice_date']))) . '<br>';
+                echo 'TIME PASSED: ' . htmlspecialchars($timePassed) . '</div>';
+                echo '<div class="order-serial">' . $groupSerial . '</div>';
+                echo '</th></tr>';
+                echo '<tr class="order-detail-row order-items-heading" data-group="' . $groupToken . '"><th style="width:50px;"></th><th>Drinks</th><th style="width:70px;" class="text-center">Price</th><th style="width:60px;" class="text-center">Qty</th></tr>';
+                $lastGroupKey = $groupKey;
+                $lastGroupToken = $groupToken;
+              }
 
-              echo '<tr class="order-detail-row order-items-heading" data-order="' . $orderId . '"><th style="width:50px;"></th><th>Drinks</th><th style="width:70px;" class="text-center">Price</th><th style="width:60px;" class="text-center">Qty</th></tr>';
+              echo '<tr class="order-detail-row order-invoice-row" data-group="' . $lastGroupToken . '"><td colspan="4"><strong>Order #' . $orderId . '</strong>';
+              if (!$isApproved) {
+                echo '<button type="button" class="btn btn-sm delete-button" onclick="deleteOrder(' . $orderId . ')" aria-label="Delete order" title="Delete order">&times;</button>';
+              } else {
+                echo ' <span class="badge bg-success">Approved</span>';
+              }
+              echo '</td></tr>';
               $itemsSql = "SELECT i.id, i.quantity, i.price, pv.particulars
                              FROM customer_order_item i
                              LEFT JOIN product_variance pv ON pv.id=i.product_variance_id
@@ -430,22 +448,17 @@ $res = mysqli_query($c, $sql);
                   $qty = isset($item->quantity) ? (float)$item->quantity : 0;
                   $price = isset($item->price) ? (float)$item->price : 0;
                   $itemId = isset($item->id) ? (int)$item->id : 0;
-                  echo '<tr class="order-detail-row order-item-row" data-order="' . $orderId . '">';
-                  echo '<td><div><input type="checkbox" class="order-item-check" name="bulk_item_ids[]" value="' . $itemId . '" data-order="' . $orderId . '"> <a href="#" class="has-checkbox">' . (int)$itemSerial++ . '</a></div></td>';
+                  echo '<tr class="order-detail-row order-item-row" data-order="' . $orderId . '" data-group="' . $lastGroupToken . '">';
+                  echo '<td><div><input type="checkbox" class="order-item-check" name="bulk_item_ids[]" value="' . $itemId . '" data-order="' . $orderId . '" data-group="' . $lastGroupToken . '"> <a href="#" class="has-checkbox">' . (int)$itemSerial++ . '</a></div></td>';
                   echo '<td>' . htmlspecialchars($particulars ?: '—') . '</td>';
                   echo '<td class="text-center"><a href="#">' . number_format($price, 2) . '</a></td>';
                   echo '<td class="text-center">' . number_format($qty) . '</td>';
                   echo '</tr>';
                 }
               }
-              echo '<tr class="order-detail-row" data-order="' . $orderId . '"><th colspan="4" class="order-actions">';
-              if (!$isApproved) {
-                echo '<button type="button" value="' . $orderId . '" class="btn btn-success btn-sm approve-button">Approve</button>';
-                echo '<button type="button" class="btn btn-sm delete-button" onclick="deleteOrder(' . $orderId . ')" aria-label="Delete order" title="Delete order">&times;</button>';
-              } else {
-                echo '<span class="badge bg-success">Approved</span>';
-              }
-              echo '</th></tr>';
+            }
+            if ($lastGroupToken !== null) {
+              echo '<tr class="order-detail-row group-approve-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
             }
           } else {
             echo '<tr><td colspan="4" class="text-center text-muted">No orders found</td></tr>';
@@ -469,8 +482,8 @@ $res = mysqli_query($c, $sql);
   <input type="hidden" name="from" value="<?php echo htmlspecialchars($fromDate, ENT_QUOTES); ?>">
   <input type="hidden" name="to" value="<?php echo htmlspecialchars($toDate, ENT_QUOTES); ?>">
 </form>
-<form id="coApproveForm" method="post" action="<?php echo htmlspecialchars('?page=customer_order&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate), ENT_QUOTES); ?>" style="display:none">
-  <input type="hidden" name="approve_form" id="coApproveId" value="">
+<form id="groupApprovalForm" method="post" action="<?php echo htmlspecialchars('?page=customer_order&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate), ENT_QUOTES); ?>" style="display:none">
+  <input type="hidden" name="bulk_approve" value="1">
 </form>
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -487,6 +500,7 @@ $res = mysqli_query($c, $sql);
   (function () {
     var bulkForm = document.getElementById('bulkApprovalForm');
     var bulkApproveButton = document.getElementById('bulkApproveButton');
+    var groupApprovalForm = document.getElementById('groupApprovalForm');
 
     function getSelectedOrderItems() {
       return Array.prototype.slice.call(document.querySelectorAll('.order-item-check:checked'));
@@ -536,28 +550,33 @@ $res = mysqli_query($c, $sql);
     updateBulkApproveButton();
 
     document.addEventListener('click', function (e) {
-      var approveButton = e.target.closest('.approve-button');
+      var approveButton = e.target.closest('.approve-group-button');
       if (!approveButton) return;
 
       e.preventDefault();
-      var form = document.getElementById('coApproveForm');
-      var approveId = document.getElementById('coApproveId');
-      if (!form || !approveId) return;
+      if (!groupApprovalForm) return;
+      var groupToken = approveButton.getAttribute('data-group');
+      if (!groupToken) return;
+      var groupItems = Array.prototype.slice.call(document.querySelectorAll('.order-item-check[data-group="' + groupToken + '"]'));
+      var selectedGroupItems = groupItems.filter(function (checkbox) {
+        return checkbox.checked;
+      });
+      var itemsToApprove = selectedGroupItems.length ? selectedGroupItems : groupItems;
+      if (!itemsToApprove.length) return;
 
-      var submitApproval = function () {
-        form.querySelectorAll('.single-approve-item').forEach(function (input) {
+      groupApprovalForm.querySelectorAll('.group-approval-item').forEach(function (input) {
           input.remove();
-        });
-        document.querySelectorAll('.order-item-check[data-order="' + approveButton.value + '"]:checked').forEach(function (checkbox) {
-          var input = document.createElement('input');
-          input.type = 'hidden';
-          input.name = 'coi[]';
-          input.value = checkbox.value;
-          input.className = 'single-approve-item';
-          form.appendChild(input);
-        });
-        approveId.value = approveButton.value;
-        HTMLFormElement.prototype.submit.call(form);
+      });
+      itemsToApprove.forEach(function (checkbox) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'bulk_item_ids[]';
+        input.value = checkbox.value;
+        input.className = 'group-approval-item';
+        groupApprovalForm.appendChild(input);
+      });
+      var submitApproval = function () {
+        HTMLFormElement.prototype.submit.call(groupApprovalForm);
       };
 
       if (typeof Swal === 'undefined') {
@@ -566,8 +585,8 @@ $res = mysqli_query($c, $sql);
       }
 
       Swal.fire({
-        title: 'Approve this order?',
-        text: 'The selected items will be approved and invoiced.',
+        title: 'Approve this customer/date group?',
+        text: 'Selected items in this group will be invoiced by their original order.',
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#198754',
@@ -606,16 +625,16 @@ $res = mysqli_query($c, $sql);
     };
 
     document.addEventListener('click', function (e) {
-      var toggleEl = e.target.closest('.order-toggle');
+      var toggleEl = e.target.closest('.group-toggle');
       if (!toggleEl) return;
 
       e.preventDefault();
 
-      var orderId = toggleEl.getAttribute('data-order');
-      if (!orderId) return;
+      var groupToken = toggleEl.getAttribute('data-group');
+      if (!groupToken) return;
 
-      var chevron = document.getElementById('order-chevron-' + orderId);
-      var itemRows = document.querySelectorAll('.order-detail-row[data-order="' + orderId + '"]');
+      var chevron = document.getElementById('group-chevron-' + groupToken.replace('group-', ''));
+      var itemRows = document.querySelectorAll('.order-detail-row[data-group="' + groupToken + '"]');
       if (!itemRows.length || !chevron) return;
 
       var isHidden = itemRows[0].style.display === 'none';
@@ -635,24 +654,24 @@ $res = mysqli_query($c, $sql);
       var cb = e.target;
       if (!cb || !cb.type || cb.type !== 'checkbox') return;
 
-      if (cb.classList.contains('order-checkall')) {
-        var orderId = cb.getAttribute('data-order');
-        var items = orderId ? document.querySelectorAll('.order-item-check[data-order="' + orderId + '"]') : [];
+      if (cb.classList.contains('group-checkall')) {
+        var groupToken = cb.getAttribute('data-group');
+        var items = groupToken ? document.querySelectorAll('.order-item-check[data-group="' + groupToken + '"]') : [];
         items.forEach(function (itemCheckbox) {
           itemCheckbox.checked = cb.checked;
           itemCheckbox.closest('tr').classList.toggle('is-selected', cb.checked);
         });
         cb.indeterminate = false;
       } else if (cb.name === 'bulk_item_ids[]') {
-        var orderItems = Array.prototype.slice.call(document.querySelectorAll('.order-item-check[data-order="' + cb.getAttribute('data-order') + '"]'));
-        var selectedCount = orderItems.filter(function (itemCheckbox) {
+        var groupItems = Array.prototype.slice.call(document.querySelectorAll('.order-item-check[data-group="' + cb.getAttribute('data-group') + '"]'));
+        var selectedCount = groupItems.filter(function (itemCheckbox) {
           return itemCheckbox.checked;
         }).length;
         cb.closest('tr').classList.toggle('is-selected', cb.checked);
-        var orderCheckAll = document.querySelector('.order-checkall[data-order="' + cb.getAttribute('data-order') + '"]');
-        if (orderCheckAll) {
-          orderCheckAll.checked = orderItems.length > 0 && selectedCount === orderItems.length;
-          orderCheckAll.indeterminate = selectedCount > 0 && selectedCount < orderItems.length;
+        var groupCheckAll = document.querySelector('.group-checkall[data-group="' + cb.getAttribute('data-group') + '"]');
+        if (groupCheckAll) {
+          groupCheckAll.checked = groupItems.length > 0 && selectedCount === groupItems.length;
+          groupCheckAll.indeterminate = selectedCount > 0 && selectedCount < groupItems.length;
         }
       } else {
         return;
