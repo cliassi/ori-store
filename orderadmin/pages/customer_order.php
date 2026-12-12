@@ -3,6 +3,101 @@ require_once __DIR__ . '/../functions.php';
 
 global $c;
 
+// Approve the checked items from any number of orders, creating one invoice per order.
+if (isset($post) && !empty($post->bulk_approve)) {
+    $submittedItemIds = isset($post->bulk_item_ids) ? (array)$post->bulk_item_ids : [];
+    $itemIds = [];
+    foreach ($submittedItemIds as $submittedItemId) {
+        if (is_scalar($submittedItemId) && ctype_digit((string)$submittedItemId)) {
+            $itemIds[] = (int)$submittedItemId;
+        }
+    }
+    $itemIds = array_values(array_unique(array_filter($itemIds)));
+    $bulkApprovedOrders = 0;
+    $bulkApprovedItems = 0;
+
+    if ($itemIds) {
+        $itemIdList = implode(',', $itemIds);
+        $itemsSql = "SELECT i.id, i.customer_order_id, i.product_id, i.product_variance_id, i.quantity, i.price,
+                            co.customer_id, co.invoice_date
+                       FROM customer_order_item i
+                       INNER JOIN customer_order co ON co.id = i.customer_order_id
+                      WHERE i.id IN ($itemIdList)
+                        AND i.product_variance_id IS NOT NULL
+                        AND i.product_variance_id > 0
+                        AND LOWER(COALESCE(co.status, '')) <> 'approved'
+                      ORDER BY i.customer_order_id, i.id";
+        $itemsResult = mysqli_query($c, $itemsSql);
+        $ordersToApprove = [];
+        while ($itemsResult && ($item = mysqli_fetch_assoc($itemsResult))) {
+            $orderId = (int)$item['customer_order_id'];
+            if (!isset($ordersToApprove[$orderId])) {
+                $ordersToApprove[$orderId] = [
+                    'customer_id' => (int)$item['customer_id'],
+                    'invoice_date' => $item['invoice_date'],
+                    'items' => [],
+                ];
+            }
+            $ordersToApprove[$orderId]['items'][] = $item;
+        }
+
+        foreach ($ordersToApprove as $orderId => $orderData) {
+            $invoice = R::dispense('invoice');
+            $invoice->customer_id = $orderData['customer_id'];
+            $invoice->customer_order_id = (int)$orderId;
+            $invoice->invoice_date = $orderData['invoice_date'] ?: today();
+            $invoice->delivery_date = $invoice->invoice_date;
+            $invoice->status = 'approved';
+            $invoice->created_by = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : (function_exists('uid') ? uid() : null);
+            $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
+            $invoiceId = R::store($invoice);
+
+            $approvedItemIds = [];
+            foreach ($orderData['items'] as $item) {
+                $invoiceItem = R::dispense('invoice_item');
+                $invoiceItem->invoice_id = (int)$invoiceId;
+                $invoiceItem->product_id = isset($item['product_id']) ? (int)$item['product_id'] : null;
+                $invoiceItem->product_variance_id = (int)$item['product_variance_id'];
+                $invoiceItem->quantity = (float)$item['quantity'];
+                $invoiceItem->price = (float)$item['price'];
+                $invoiceItem->delivery_date = $invoice->invoice_date;
+                R::store($invoiceItem);
+                $approvedItemIds[] = (int)$item['id'];
+            }
+
+            if ($approvedItemIds) {
+                $approvedItemIdList = implode(',', $approvedItemIds);
+                mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = " . (int)$orderId . " AND id IN ($approvedItemIdList)");
+
+                $remainingResult = mysqli_query($c, "SELECT COUNT(*) AS remaining FROM customer_order_item WHERE customer_order_id = " . (int)$orderId);
+                $remainingRow = $remainingResult ? mysqli_fetch_assoc($remainingResult) : null;
+                $remaining = $remainingRow ? (int)$remainingRow['remaining'] : 0;
+                if ($remaining === 0) {
+                    mysqli_query($c, "DELETE FROM customer_order WHERE id = " . (int)$orderId);
+                }
+
+                if (function_exists('orderadminNotifyCustomer')) {
+                    try {
+                        orderadminNotifyCustomer(
+                            $orderData['customer_id'],
+                            "Items from your order #{$orderId} have been approved.",
+                            'Order Approved'
+                        );
+                    } catch (Throwable $error) {
+                        error_log('Bulk order approval push failed: ' . $error->getMessage());
+                    }
+                }
+                $bulkApprovedOrders++;
+                $bulkApprovedItems += count($approvedItemIds);
+            }
+        }
+    }
+
+    $bulkApprovalMessage = $bulkApprovedItems
+        ? "Approved {$bulkApprovedItems} item" . ($bulkApprovedItems === 1 ? '' : 's') . " across {$bulkApprovedOrders} order" . ($bulkApprovedOrders === 1 ? '' : 's') . '.'
+        : 'Select at least one eligible order item to approve.';
+}
+
 // Handle approve action - redirect to invoice form with selected order items
 $approveId = 0;
 if (isset($post) && isset($post->approve_form)) {
@@ -177,7 +272,7 @@ $sql = "SELECT co.id, co.customer_id, co.invoice_date, co.status, c.company, c.c
           LEFT JOIN product_variance pv ON pv.id=i.product_variance_id
           $where
          GROUP BY co.id
-         ORDER BY co.id DESC
+         ORDER BY DATE(co.invoice_date) DESC, co.customer_id ASC, co.id DESC
          LIMIT 50";
 $res = mysqli_query($c, $sql);
 
@@ -287,6 +382,39 @@ $res = mysqli_query($c, $sql);
     margin-bottom: 15px;
   }
 
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .filter-row .filter-form {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  .bulk-approval-form {
+    margin: 0;
+  }
+
+  .bulk-approve-button {
+    width: auto;
+    min-width: 130px;
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  .order-group-heading {
+    grid-column: 1 / -1;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #e9f7f4;
+    color: #174c45;
+    font-size: .8rem;
+    font-weight: 700;
+  }
+
   .order-actions {
     position: relative;
     height: 40px;
@@ -317,30 +445,47 @@ $res = mysqli_query($c, $sql);
     font-size: 18px;
     line-height: 30px;
   }
+
+  @media (max-width: 575px) {
+    .filter-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .bulk-approve-button {
+      width: 100%;
+    }
+  }
 </style>
 
-<form class="filter-form" method="get" action="">
-  <input type="hidden" name="page" value="customer_order">
-  <div class="row g-2">
-    <div class="col-6">
-      <!-- <label class="form-label">From</label> -->
-      <input type="date" name="from" class="form-control" value="<?php echo htmlspecialchars($fromDate); ?>" onchange="filterOrders()">
+<div class="filter-row">
+  <form class="filter-form" method="get" action="">
+    <input type="hidden" name="page" value="customer_order">
+    <div class="row g-2">
+      <div class="col-6">
+        <input type="date" name="from" class="form-control" value="<?php echo htmlspecialchars($fromDate); ?>" onchange="filterOrders()">
+      </div>
+      <div class="col-6">
+        <input type="date" name="to" class="form-control" value="<?php echo htmlspecialchars($toDate); ?>" onchange="filterOrders()">
+      </div>
     </div>
-    <div class="col-6">
-      <!-- <label class="form-label">To</label> -->
-      <input type="date" name="to" class="form-control" value="<?php echo htmlspecialchars($toDate); ?>" onchange="filterOrders()">
-    </div>
-    <!-- <div class="col-12">
-      <button type="submit" class="btn btn-primary w-100">Filter</button>
-    </div> -->
-  </div>
-</form>
+  </form>
+  <form id="bulkApprovalForm" class="bulk-approval-form" method="post" action="<?php echo htmlspecialchars('?page=customer_order&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate), ENT_QUOTES); ?>">
+    <input type="hidden" name="bulk_approve" value="1">
+    <button id="bulkApproveButton" type="submit" class="btn btn-success bulk-approve-button" disabled>Approve Selected</button>
+  </form>
+</div>
+
+<?php if (!empty($bulkApprovalMessage)): ?>
+  <div class="alert alert-info py-2" role="status"><?php echo htmlspecialchars($bulkApprovalMessage); ?></div>
+<?php endif; ?>
 
 <div class="orders">
   <div class="order-container">
     <?php
     if ($res && mysqli_num_rows($res) > 0) {
       $serial = 1;
+      $lastGroupKey = null;
       while ($row = mysqli_fetch_assoc($res)) {
 
         // Calculate elapsed time
@@ -354,6 +499,15 @@ $res = mysqli_query($c, $sql);
         $orderId = (int)$row['id'];
         $custId = (int)$row['customer_id'];
         $orderSerial = (int)$serial++;
+        $groupDateKey = date('Y-m-d', strtotime($row['invoice_date']));
+        $groupKey = $groupDateKey . ':' . $custId;
+
+        if ($groupKey !== $lastGroupKey) {
+          $groupLabel = date('d/m/Y', strtotime($row['invoice_date'])) . ' - ' .
+            ($row['company'] ?: 'Unknown') . ' - ' . ($row['contact'] ?: 'Unknown');
+          echo '<div class="order-group-heading">' . htmlspecialchars($groupLabel) . '</div>';
+          $lastGroupKey = $groupKey;
+        }
 
         echo '<div class="order-item order-' . $orderId . '">';
         echo '<form method="post" action="?page=customer_order&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate) . '">';
@@ -450,6 +604,68 @@ $res = mysqli_query($c, $sql);
   }
 
   (function () {
+    var bulkForm = document.getElementById('bulkApprovalForm');
+    var bulkApproveButton = document.getElementById('bulkApproveButton');
+
+    function getSelectedOrderItems() {
+      return Array.prototype.slice.call(document.querySelectorAll('.order-item input[type="checkbox"][name="coi[]"]:checked'));
+    }
+
+    function updateBulkApproveButton() {
+      if (!bulkApproveButton) return;
+      var selectedCount = getSelectedOrderItems().length;
+      bulkApproveButton.disabled = selectedCount === 0;
+      bulkApproveButton.textContent = selectedCount ? 'Approve Selected (' + selectedCount + ')' : 'Approve Selected';
+    }
+
+    if (bulkForm) {
+      bulkForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var selectedItems = getSelectedOrderItems();
+        if (!selectedItems.length) {
+          updateBulkApproveButton();
+          return;
+        }
+
+        bulkForm.querySelectorAll('.bulk-item-id').forEach(function (input) {
+          input.remove();
+        });
+        selectedItems.forEach(function (checkbox) {
+          var input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = 'bulk_item_ids[]';
+          input.value = checkbox.value;
+          input.className = 'bulk-item-id';
+          bulkForm.appendChild(input);
+        });
+
+        var submitBulkApproval = function () {
+          HTMLFormElement.prototype.submit.call(bulkForm);
+        };
+        if (typeof Swal === 'undefined') {
+          if (confirm('Approve ' + selectedItems.length + ' selected order item' + (selectedItems.length === 1 ? '' : 's') + '?')) {
+            submitBulkApproval();
+          }
+          return;
+        }
+
+        Swal.fire({
+          title: 'Approve selected items?',
+          text: 'Selected items across all chosen orders will be invoiced.',
+          icon: 'question',
+          showCancelButton: true,
+          confirmButtonColor: '#198754',
+          cancelButtonColor: '#6c757d',
+          confirmButtonText: 'Approve',
+          cancelButtonText: 'Cancel'
+        }).then(function (result) {
+          if (result.isConfirmed) submitBulkApproval();
+        });
+      });
+    }
+
+    updateBulkApproveButton();
+
     document.addEventListener('click', function (e) {
       var approveButton = e.target.closest('.approve-button');
       if (!approveButton) return;
@@ -538,21 +754,33 @@ $res = mysqli_query($c, $sql);
 
     document.addEventListener('change', function (e) {
       var cb = e.target;
-      if (!cb || !cb.classList || !cb.classList.contains('order-checkall')) return;
+      if (!cb || !cb.type || cb.type !== 'checkbox') return;
 
-      var orderId = cb.getAttribute('data-order');
-      if (!orderId) return;
+      if (cb.classList.contains('order-checkall')) {
+        var orderId = cb.getAttribute('data-order');
+        var container = orderId ? document.querySelector('.order-' + orderId) : null;
+        var form = container ? container.querySelector('form') : null;
+        var items = form ? form.querySelectorAll('input[type="checkbox"][name="coi[]"]') : [];
+        items.forEach(function (itemCheckbox) {
+          itemCheckbox.checked = cb.checked;
+        });
+        cb.indeterminate = false;
+      } else if (cb.name === 'coi[]') {
+        var itemForm = cb.closest('form');
+        var orderItems = itemForm ? Array.prototype.slice.call(itemForm.querySelectorAll('input[type="checkbox"][name="coi[]"]')) : [];
+        var selectedCount = orderItems.filter(function (itemCheckbox) {
+          return itemCheckbox.checked;
+        }).length;
+        var orderCheckAll = itemForm ? itemForm.querySelector('.order-checkall') : null;
+        if (orderCheckAll) {
+          orderCheckAll.checked = orderItems.length > 0 && selectedCount === orderItems.length;
+          orderCheckAll.indeterminate = selectedCount > 0 && selectedCount < orderItems.length;
+        }
+      } else {
+        return;
+      }
 
-      var container = document.querySelector('.order-' + orderId);
-      if (!container) return;
-
-      var form = container.querySelector('form');
-      if (!form) return;
-
-      var items = form.querySelectorAll('input[type="checkbox"][name="coi[]"]');
-      items.forEach(function (x) {
-        x.checked = cb.checked;
-      });
+      updateBulkApproveButton();
     });
   })();
 </script>
