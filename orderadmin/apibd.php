@@ -5,14 +5,14 @@ $apibdDbConfig = array(
     'factory' => array(
         'host' => '13.215.65.99',
         'port' => 3306,
-        'database' => '',
+        'database' => 'factory',
         'username' => 'apiuser',
         'password' => 'Rem0t(-aP!usertoDbforApp)',
     ),
     'store' => array(
         'host' => '13.215.65.99',
         'port' => 3306,
-        'database' => '',
+        'database' => 'factory',
         'username' => 'apiuser',
         'password' => 'Rem0t(-aP!usertoDbforApp)',
     ),
