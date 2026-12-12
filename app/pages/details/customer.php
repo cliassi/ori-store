@@ -98,13 +98,38 @@ if (isset($post->deliver)) {
 }
 
 if (uid() == 1 && isset($get->delids)) {
-  if (!totp_require_step_up('customer_invoice_bulk_delete', (string) $get->delids)) {
+  $customerId = (int) $obj->id;
+  $requestedIds = (string) $get->delids;
+  if (!preg_match('/^\d+(?:,\d+)*$/D', $requestedIds)) {
+    redir("?");
     return;
   }
-  if (isset($get->delids)) {
-    del("invoice_item", "invoice_id IN ($get->delids)");
-    del("invoice", "id IN ($get->delids)");
+  $requestedIds = implode(',', array_unique(array_map('intval', explode(',', $requestedIds))));
+  $customerInvoices = select("SELECT id FROM invoice WHERE customer_id=$customerId AND id IN ($requestedIds)");
+  $invoiceIds = [];
+  while ($invoice = mysqli_fetch_object($customerInvoices)) {
+    $invoiceIds[] = (int) $invoice->id;
   }
+  if (!$invoiceIds) {
+    redir("?");
+    return;
+  }
+  $invoiceIds = implode(',', $invoiceIds);
+  $totpAccount = totp_step_up_account((int) uid());
+  if (
+    !$totpAccount ||
+    (int) $totpAccount->totp_enabled !== 1 ||
+    !is_string($totpAccount->u_totp_secret) ||
+    $totpAccount->u_totp_secret === ''
+  ) {
+    totp_step_up_render(false, 'Authenticator verification must be enabled before invoices can be deleted.');
+    return;
+  }
+  if (!totp_require_step_up('customer_invoice_bulk_delete', $invoiceIds)) {
+    return;
+  }
+  del("invoice_item", "invoice_id IN ($invoiceIds)");
+  del("invoice", "id IN ($invoiceIds) AND customer_id=$customerId");
   redir("?");
 }
 
@@ -264,7 +289,7 @@ print "<form method='post'>
                     <thead>
                       <tr>
                         <th class='text-center'>$orderAction</th>
-                        <th class='text-center' colspan='2'><a class='btn btn-warning' href='../../collection/add?customer=" . ID . "'>Collection</a></th>";
+                        <th class='text-center'><a class='btn btn-warning' href='../../collection/add?customer=" . ID . "'>Collection</a> " . ((uid() == 1) ? "<button type='button' class='btn btn-danger' title='Delete selected invoices' onClick='redirectWithSelected2()'><i class='fas fa-trash'></i> Delete</button>" : "") . "</th>";
 //  <a class='btn btn-info' onClick='redirectWithSelected()'><i class='fas fa-print'></i> Print</a>";
 // print "<th class='text-center'><a class='btn btn-success' href='/store/customer/edit/" . ID . "'>Profile</a></th>
 print "</tr>
@@ -719,18 +744,20 @@ while ($remark = mysqli_fetch_object($remarks)) {
   }
 
   function redirectWithSelected2() {
-    if (confirm("Are you sure?")) {
-      // Select all checked radio buttons
-      const selectedRadios = document.querySelectorAll('input[type="radio"]:checked');
-
-      // Extract their values and join with commas
-      const ids = Array.from(selectedRadios).map(r => r.value).join(',');
-
-      // Build the new URL
-      const newPage = "?delids=" + ids;
-      location.href = newPage;
+    const selectedRadios = document.querySelectorAll('input[id^="itme_"]:checked');
+    const ids = Array.from(selectedRadios).map(r => r.value).join(',');
+    if (!ids) {
+      alert("Please select at least one invoice to delete.");
+      return;
     }
 
+    if (!confirm("Delete the selected invoice(s)? TOTP verification will be required.")) {
+      return;
+    }
+
+    const deleteUrl = new URL(window.location.href);
+    deleteUrl.searchParams.set('delids', ids);
+    window.location.href = deleteUrl.toString();
   }
 
   $(".delivery-man-item").click(function() {

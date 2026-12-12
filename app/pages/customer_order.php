@@ -20,6 +20,89 @@ $notifyCustomerOrderApproval = function ($customerId, $orderId) {
   }
 };
 
+if (isset($post->bulk_action)) {
+  $bulkAction = is_string($post->bulk_action) ? $post->bulk_action : '';
+  $submittedOrderIds = isset($post->order_ids) ? (array)$post->order_ids : [];
+  $selectedOrderIds = [];
+  foreach ($submittedOrderIds as $submittedOrderId) {
+    if (is_scalar($submittedOrderId) && ctype_digit((string)$submittedOrderId)) {
+      $selectedOrderIds[] = (int)$submittedOrderId;
+    }
+  }
+  $selectedOrderIds = array_values(array_unique(array_filter($selectedOrderIds)));
+  $processedOrders = 0;
+  $bulkApprovalWarnings = [];
+
+  foreach ($selectedOrderIds as $selectedOrderId) {
+    $orderBean = R::load('customer_order', $selectedOrderId);
+    if (!$orderBean || !$orderBean->id || in_array(strtolower((string)$orderBean->status), ['approved', 'ordered'], true)) {
+      continue;
+    }
+
+    if ($bulkAction === 'delete') {
+      $itemsBeans = R::find('customer_order_item', ' customer_order_id = ? ', [$selectedOrderId]);
+      foreach ($itemsBeans as $item) {
+        R::trash($item);
+      }
+      R::trash($orderBean);
+      $processedOrders++;
+      continue;
+    }
+
+    if ($bulkAction !== 'approve') {
+      continue;
+    }
+
+    $itemsBeans = R::findAll('customer_order_item', ' customer_order_id = ? ', [$selectedOrderId]);
+    $orderTotal = 0;
+    foreach ($itemsBeans as $item) {
+      $orderTotal += (float)$item->quantity * (float)$item->price;
+    }
+    $currentBalance = customerLedgerBalance($orderBean->customer_id);
+    $projectedBalance = $currentBalance + $orderTotal;
+    if (customerOrderExceedsDueLimit($orderBean->customer_id, $orderTotal)) {
+      $bulkApprovalWarnings[] = "Order #{$selectedOrderId}: projected balance RM " . number_format($projectedBalance, 2) . " exceeds due limit RM " . number_format(customerDueLimit($orderBean->customer_id), 2) . ".";
+    }
+
+    $invoice = R::dispense('invoice');
+    $invoice->customer_id = (int)$orderBean->customer_id;
+    $invoice->customer_order_id = $selectedOrderId;
+    $invoice->invoice_date = $orderBean->invoice_date;
+    $invoice->delivery_date = $orderBean->invoice_date;
+    $invoice->status = 'approved';
+    $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
+    $invoiceId = R::store($invoice);
+
+    foreach ($itemsBeans as $item) {
+      $invoiceItem = R::dispense('invoice_item');
+      $invoiceItem->invoice_id = $invoiceId;
+      $invoiceItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
+      $invoiceItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
+      $invoiceItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
+      $invoiceItem->price = isset($item->price) ? (float)$item->price : 0.0;
+      R::store($invoiceItem);
+    }
+
+    $orderBean->status = 'ordered';
+    $orderBean->invoice_id = $invoiceId;
+    R::store($orderBean);
+    $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
+    $processedOrders++;
+  }
+
+  if ($bulkAction === 'approve' || $bulkAction === 'delete') {
+    $actionLabel = $bulkAction === 'approve' ? 'approved' : 'deleted';
+    $bulkActionMessage = $processedOrders
+      ? ucfirst($actionLabel) . ' ' . $processedOrders . ' order' . ($processedOrders === 1 ? '' : 's') . '.'
+      : 'No eligible orders were selected.';
+  } else {
+    $bulkActionMessage = 'Invalid bulk action.';
+  }
+  if ($bulkApprovalWarnings) {
+    $orderApprovalWarning = implode(' ', $bulkApprovalWarnings);
+  }
+}
+
  if (isset($post->delete_id)) {
    $delete_id = (int)$post->delete_id;
    $orderBean = R::load('customer_order', $delete_id);
@@ -231,20 +314,30 @@ if (isset($get) && isset($get->detail)) {
         }
         ?>
 
-        <form class="row g-2 align-items-end mb-3" method="get" action="">
-          <input type="hidden" name="page" value="customer_order">
-          <div class="col-sm-2">
-            <label class="form-label mb-1">From</label>
-            <input type="date" name="from" class="form-control" value="<?php echo htmlspecialchars($fromDate); ?>">
-          </div>
-          <div class="col-sm-2">
-            <label class="form-label mb-1">To</label>
-            <input type="date" name="to" class="form-control" value="<?php echo htmlspecialchars($toDate); ?>">
-          </div>
-          <div class="col-sm-1">
-            <button type="submit" class="btn btn-primary w-100">Filter</button>
-          </div>
-        </form>
+        <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+          <form class="row g-2 align-items-end flex-grow-1" method="get" action="">
+            <input type="hidden" name="page" value="customer_order">
+            <div class="col-sm-2">
+              <label class="form-label mb-1">From</label>
+              <input type="date" name="from" class="form-control" value="<?php echo htmlspecialchars($fromDate); ?>">
+            </div>
+            <div class="col-sm-2">
+              <label class="form-label mb-1">To</label>
+              <input type="date" name="to" class="form-control" value="<?php echo htmlspecialchars($toDate); ?>">
+            </div>
+            <div class="col-sm-1">
+              <button type="submit" class="btn btn-primary w-100">Filter</button>
+            </div>
+          </form>
+          <form id="coBulkForm" class="d-flex gap-2 ms-auto" method="post" action="<?php echo htmlspecialchars('?page=customer_order&from=' . urlencode($fromDate) . '&to=' . urlencode($toDate), ENT_QUOTES); ?>">
+            <button type="submit" name="bulk_action" value="approve" class="btn btn-success" disabled>Approve Selected</button>
+            <button type="submit" name="bulk_action" value="delete" class="btn btn-danger" disabled>Delete Selected</button>
+          </form>
+        </div>
+
+        <?php if (!empty($bulkActionMessage)): ?>
+          <div class="alert alert-info py-2" role="status"><?php echo htmlspecialchars($bulkActionMessage); ?></div>
+        <?php endif; ?>
 
         <div class="table-responsive">
           <table id="co-table" class="table table-hover table-bordered table-striped align-middle">
@@ -253,6 +346,7 @@ if (isset($get) && isset($get->detail)) {
                 <th style="width:80px">ID</th>
                 <th>Shop Name</th>
                 <th>Customer Name</th>
+                <th class="text-center"><button type="button" id="coSelectAll" class="btn btn-link btn-sm p-0" aria-pressed="false">All</button></th>
                 <th>Order Date</th>
                 <th style="width:120px">Time Passed</th>
                 <th>Items</th>
@@ -284,10 +378,11 @@ if (isset($get) && isset($get->detail)) {
               if ($res === false) {
                 global $c;
                 $err = isset($c) ? mysqli_error($c) : 'Query failed.';
-                echo '<tr><td colspan="9" class="text-danger">'.htmlspecialchars($err).'</td></tr>';
+                echo '<tr><td colspan="10" class="text-danger">'.htmlspecialchars($err).'</td></tr>';
               } elseif ($res) {
                 $i = 1;
                 while ($o = mysqli_fetch_object($res)) {
+                  $isPending = !in_array(strtolower((string)$o->status), ['approved', 'ordered'], true);
                   $elapsedStr = '—';
                   $baseDateStr = '';
                   if (isset($o->order_date) && $o->order_date) {
@@ -311,17 +406,24 @@ if (isset($get) && isset($get->detail)) {
                       $elapsedStr = '—';
                     }
                   }
-                  echo '<tr class="co-row" data-id="'.(int)$o->id.'">';
+                  echo '<tr class="co-row" data-id="'.(int)$o->id.'" data-customer-id="'.(int)$o->customer_id.'">';
                   echo '<td>'.(int)$i++.'</td>';
                   echo '<td><a href="'.ROOT.'/customer/details/'.(int)$o->customer_id.'">'.htmlspecialchars($o->company ?: '—').'</a></td>';
                   echo '<td><a href="'.ROOT.'/customer/details/'.(int)$o->customer_id.'">'.htmlspecialchars($o->contact ?: '—').'</a></td>';
+                  if ($isPending) {
+                    echo '<td class="co-select-cell" role="checkbox" tabindex="0" aria-checked="false" aria-label="Select order #'.(int)$o->id.'" data-customer-id="'.(int)$o->customer_id.'">';
+                    echo '<input type="checkbox" class="co-select-input" name="order_ids[]" value="'.(int)$o->id.'" form="coBulkForm" hidden>';
+                    echo '</td>';
+                  } else {
+                    echo '<td class="co-select-cell is-disabled" aria-disabled="true"></td>';
+                  }
                   echo '<td>'.htmlspecialchars($o->invoice_date ?: '—').'</td>';
                   echo '<td>'.htmlspecialchars($elapsedStr).'</td>';
                   echo '<td>'.($o->items_html ?: '—').'</td>';
                   echo '<td class="text-center">'.(int)$o->qty.'</td>';
                   echo '<td class="text-end">'.number_format((float)$o->amount,2).'</td>';
                   echo '<td>';
-                  if (!in_array(strtolower((string)$o->status), ['approved', 'ordered'], true)) {
+                  if ($isPending) {
                     echo '<button type="button" class="btn btn-sm btn-success" onclick="event.stopPropagation(); approveOrder('.(int)$o->id.')">Approve</button>';
                     echo ' <button type="button" class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteOrder('.(int)$o->id.')">Delete</button>';
                   }
@@ -343,6 +445,31 @@ if (isset($get) && isset($get->detail)) {
   </div>
 </div>
 
+<style>
+  #co-table .co-select-cell {
+    min-width: 58px;
+    text-align: center;
+  }
+  #co-table .co-select-cell:not(.is-disabled) {
+    cursor: pointer;
+  }
+  #co-table .co-select-cell:not(.is-disabled):hover {
+    background-color: #e7f1ff;
+  }
+  #co-table .co-select-cell.is-selected {
+    background-color: #cfe2ff !important;
+    box-shadow: inset 0 0 0 2px #0d6efd;
+  }
+  #co-table .co-select-cell.is-disabled {
+    background-color: #f3f4f5;
+  }
+  #coSelectAll {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: none;
+  }
+</style>
+
 <!-- Detail Modal -->
 <div class="modal fade" id="coDetailModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -363,6 +490,96 @@ if (isset($get) && isset($get->detail)) {
 
 <script>
   (function(){
+    const table = document.getElementById('co-table');
+    const bulkForm = document.getElementById('coBulkForm');
+    const selectAllButton = document.getElementById('coSelectAll');
+
+    function setCellSelected(cell, selected) {
+      const checkbox = cell && cell.querySelector('.co-select-input');
+      if (!checkbox) return;
+      checkbox.checked = selected;
+      cell.classList.toggle('is-selected', selected);
+      cell.setAttribute('aria-checked', selected ? 'true' : 'false');
+    }
+
+    function updateSelectionControls() {
+      if (!table) return;
+      const checkboxes = Array.from(table.querySelectorAll('.co-select-input'));
+      const selectedCount = checkboxes.filter(checkbox => checkbox.checked).length;
+      if (bulkForm) {
+        bulkForm.querySelectorAll('button[type="submit"]').forEach(button => {
+          button.disabled = selectedCount === 0;
+        });
+      }
+      if (selectAllButton) {
+        selectAllButton.setAttribute('aria-pressed', checkboxes.length > 0 && selectedCount === checkboxes.length ? 'true' : 'false');
+      }
+    }
+
+    if (table) {
+      table.addEventListener('click', function(event) {
+        const cell = event.target.closest('.co-select-cell');
+        if (!cell || !table.contains(cell) || cell.classList.contains('is-disabled')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const checkbox = cell.querySelector('.co-select-input');
+        setCellSelected(cell, !checkbox.checked);
+        updateSelectionControls();
+      }, true);
+
+      table.addEventListener('dblclick', function(event) {
+        const cell = event.target.closest('.co-select-cell');
+        if (!cell || !table.contains(cell) || cell.classList.contains('is-disabled')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const customerId = cell.getAttribute('data-customer-id');
+        table.querySelectorAll('.co-select-cell:not(.is-disabled)').forEach(customerCell => {
+          if (customerCell.getAttribute('data-customer-id') === customerId) {
+            setCellSelected(customerCell, true);
+          }
+        });
+        updateSelectionControls();
+      }, true);
+
+      table.addEventListener('keydown', function(event) {
+        const cell = event.target.closest('.co-select-cell');
+        if (!cell || !table.contains(cell) || cell.classList.contains('is-disabled') || (event.key !== ' ' && event.key !== 'Enter')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const checkbox = cell.querySelector('.co-select-input');
+        setCellSelected(cell, !checkbox.checked);
+        updateSelectionControls();
+      }, true);
+    }
+
+    if (selectAllButton && table) {
+      selectAllButton.addEventListener('click', function() {
+        const checkboxes = Array.from(table.querySelectorAll('.co-select-input'));
+        const shouldSelectAll = checkboxes.some(checkbox => !checkbox.checked);
+        checkboxes.forEach(checkbox => {
+          setCellSelected(checkbox.closest('.co-select-cell'), shouldSelectAll);
+        });
+        updateSelectionControls();
+      });
+    }
+
+    if (bulkForm) {
+      bulkForm.addEventListener('submit', function(event) {
+        const selectedCount = table ? table.querySelectorAll('.co-select-input:checked').length : 0;
+        const action = event.submitter ? event.submitter.value : '';
+        if (!selectedCount || !action) {
+          event.preventDefault();
+          return;
+        }
+        const actionLabel = action === 'delete' ? 'delete' : 'approve';
+        if (!confirm(actionLabel.charAt(0).toUpperCase() + actionLabel.slice(1) + ' ' + selectedCount + ' selected order' + (selectedCount === 1 ? '' : 's') + '?')) {
+          event.preventDefault();
+        }
+      });
+    }
+
+    updateSelectionControls();
+
     // function openDetail(id){
     //   const body = document.querySelector('#coDetailModal .modal-body');
     //   if (body) body.innerHTML = '<div class="text-muted">Loading...</div>';
@@ -389,7 +606,6 @@ if (isset($get) && isset($get->detail)) {
 
     // Expose approve submitter globally for inline onclick
     window.approveOrder = function(id){
-    debugger;
       // Redirect to server endpoint that prepares and auto-submits a full form to /store/invoice
       const url = '?page=customer_order&approve_form=' + encodeURIComponent(id);
       window.location.href = url;
