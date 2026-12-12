@@ -360,7 +360,8 @@ if (isset($get) && isset($get->detail)) {
               global $c;
               $fromSql = isset($c) ? mysqli_real_escape_string($c, $fromDate) : $fromDate;
               $toSql = isset($c) ? mysqli_real_escape_string($c, $toDate) : $toDate;
-              $where = " WHERE DATE(co.invoice_date) BETWEEN '$fromSql' AND '$toSql' ";
+              $where = " WHERE DATE(co.invoice_date) BETWEEN '$fromSql' AND '$toSql'
+                            AND LOWER(COALESCE(co.status, '')) NOT IN ('approved', 'ordered') ";
 
               $sql = "SELECT co.id, co.customer_id, co.invoice_date, co.status, c.company, c.contact,
                              coItems(co.id) items_html,
