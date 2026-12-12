@@ -506,7 +506,7 @@ function orderadminAuthCheckMobileSession($connection, $get)
     return array(200, array('error' => 0, 'active' => true));
 }
 
-function orderadminAuthLogout($connection, $input, $post)
+function orderadminAuthLogout($connection, $input, $post, $allowCustomerWithoutPushUuid = false)
 {
     if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
         return array(405, array('error' => 1, 'message' => 'POST required'));
@@ -619,7 +619,7 @@ function orderadminAuthLogout($connection, $input, $post)
     if (!in_array($principalType, array('a', 'c'), true)) {
         return array(400, array('error' => 1, 'message' => 'User type required'));
     }
-    if ($principalType === 'c' && $deviceUuid === '') {
+    if ($principalType === 'c' && $deviceUuid === '' && !$allowCustomerWithoutPushUuid) {
         return array(400, array('error' => 1, 'message' => 'Device UUID required'));
     }
     if ($principalType === 'a' && $lastDevice === '') {
