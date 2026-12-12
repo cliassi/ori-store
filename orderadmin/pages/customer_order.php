@@ -410,7 +410,7 @@ $res = mysqli_query($c, $sql);
 
               if ($groupKey !== $lastGroupKey) {
                 if ($lastGroupToken !== null) {
-                  echo '<tr class="order-detail-row group-approve-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
+                  echo '<tr class="group-action-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
                 }
                 $groupSerial++;
                 $groupToken = 'group-' . $groupSerial;
@@ -429,7 +429,7 @@ $res = mysqli_query($c, $sql);
                 $lastGroupToken = $groupToken;
               }
 
-              echo '<tr class="order-detail-row order-invoice-row" data-group="' . $lastGroupToken . '"><td colspan="4"><strong>Order #' . $orderId . '</strong>';
+              echo '<tr class="order-detail-row order-invoice-row" data-group="' . $lastGroupToken . '"><td colspan="4" style="position:relative; height:40px;"><strong>Order #' . $orderId . '</strong>';
               if (!$isApproved) {
                 echo '<button type="button" class="btn btn-sm delete-button" onclick="deleteOrder(' . $orderId . ')" aria-label="Delete order" title="Delete order">&times;</button>';
               } else {
@@ -458,7 +458,7 @@ $res = mysqli_query($c, $sql);
               }
             }
             if ($lastGroupToken !== null) {
-              echo '<tr class="order-detail-row group-approve-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
+              echo '<tr class="group-action-row" data-group="' . $lastGroupToken . '"><th colspan="4" class="order-actions"><button type="button" class="btn btn-success btn-sm approve-group-button" data-group="' . $lastGroupToken . '">Approve</button></th></tr>';
             }
           } else {
             echo '<tr><td colspan="4" class="text-center text-muted">No orders found</td></tr>';
@@ -585,8 +585,10 @@ $res = mysqli_query($c, $sql);
       }
 
       Swal.fire({
-        title: 'Approve this customer/date group?',
-        text: 'Selected items in this group will be invoiced by their original order.',
+        title: selectedGroupItems.length ? 'Approve selected items?' : 'Approve all items in this group?',
+        text: selectedGroupItems.length
+          ? 'Selected items in this group will be invoiced by their original order.'
+          : 'All items for this customer and date will be invoiced by their original order.',
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#198754',
