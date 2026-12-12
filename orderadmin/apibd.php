@@ -3,18 +3,18 @@
 // Add the Bangladesh factory and store database credentials here on the server.
 $apibdDbConfig = array(
     'factory' => array(
-        'host' => '',
+        'host' => '13.215.65.99',
         'port' => 3306,
         'database' => '',
-        'username' => '',
-        'password' => '',
+        'username' => 'apiuser',
+        'password' => 'Rem0t(-aP!usertoDbforApp)',
     ),
     'store' => array(
-        'host' => '',
+        'host' => '13.215.65.99',
         'port' => 3306,
         'database' => '',
-        'username' => '',
-        'password' => '',
+        'username' => 'apiuser',
+        'password' => 'Rem0t(-aP!usertoDbforApp)',
     ),
 );
 
