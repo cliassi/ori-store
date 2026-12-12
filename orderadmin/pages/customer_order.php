@@ -334,7 +334,7 @@ $res = mysqli_query($c, $sql);
   }
   .order-item-row.is-selected td { background: #e7f1ff; }
   .order-actions { position: relative; height: 40px; text-align: center; }
-  .order-actions .approve-button {
+  .order-actions .approve-group-button {
     position: absolute;
     left: 50%;
     top: 50%;
