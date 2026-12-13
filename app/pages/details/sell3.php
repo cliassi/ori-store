@@ -339,7 +339,7 @@
               <select type="text" class="form-select" name="customer_id" required>
                 <option value=''>Please select</option>
                 <?php
-                $customers = R::find('customer');
+                $customers = R::find('customer', '1=1 ORDER BY company ASC');
                 foreach ($customers as $key => $customer) {
                   print "<option value='$customer->id' ";
                   if(isset($get->c) && $get->c == $customer->id){
