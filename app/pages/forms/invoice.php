@@ -9,6 +9,7 @@ $canEditInvoicePrice = (
 );
 $invoicePriceReadonly = $canEditInvoicePrice ? '' : 'readonly';
 $invoicePriceError = '';
+$placeOrderError = '';
 
 if (METHOD == 'edit' && defined('ID')) {
   $obj = R::dispense("invoice");
@@ -118,7 +119,7 @@ if (METHOD == 'edit' && defined('ID')) {
   $invoiceBalanceWarning = '';
   $invoiceOrderTotal = 0;
   $invoicePrices = [];
-  if (isset($post->save)) {
+  if (isset($post->save) || isset($post->place_order)) {
     foreach ($post->product as $id => $qty) {
       $qty = (float)$qty;
       if ($qty <= 0) continue;
@@ -136,7 +137,95 @@ if (METHOD == 'edit' && defined('ID')) {
       $invoiceOrderTotal += $price * $qty;
     }
   }
-  if (isset($post->save) && $invoicePriceError === '') {
+
+  if (isset($post->place_order)) {
+    $customerBean = $customer_id > 0 ? R::load('customer', $customer_id) : null;
+    if (!$customerBean || !$customerBean->id) {
+      $placeOrderError = 'Select a valid customer before placing the order.';
+    }
+
+    $customerOrderItems = [];
+    foreach ($products as $id => $qty) {
+      $qty = (float)$qty;
+      if ($qty <= 0) continue;
+      if (floor($qty) !== $qty) {
+        $placeOrderError = 'Order quantities must be whole numbers.';
+        break;
+      }
+
+      $variance = R::load('product_variance', (int)$id);
+      if (!$variance || !$variance->id) {
+        $placeOrderError = 'One of the selected products is no longer available.';
+        break;
+      }
+      $product = R::load('product', (int)$variance->product_id);
+      if (!$product || !$product->id || !isset($invoicePrices[$id])) {
+        $placeOrderError = 'One of the selected products could not be prepared.';
+        break;
+      }
+
+      $customerOrderItems[] = [
+        'variance' => $variance,
+        'product' => $product,
+        'quantity' => (int)$qty,
+        'price' => (float)$invoicePrices[$id],
+      ];
+    }
+
+    if (!$customerOrderItems && $placeOrderError === '') {
+      $placeOrderError = 'Add at least one product before placing the order.';
+    }
+
+    if ($invoicePriceError === '' && $placeOrderError === '') {
+      $orderDate = isset($post->date) && trim((string)$post->date) !== ''
+        ? trim((string)$post->date)
+        : today();
+      $orderBean = R::dispense('customer_order');
+      $orderBean->status = 'New';
+      $orderBean->customer_id = $customer_id;
+      $orderBean->invoice_date = $orderDate;
+      $orderBean->delivery_date = $orderDate;
+      $orderBean->created_by = uid();
+
+      $salesmanName = isset($post->salesman) ? trim((string)$post->salesman) : '';
+      if ($salesmanName !== '') {
+        $orderBean->salesman = $salesmanName;
+        $salesmanBean = R::findOne('staff_salary', 'name=?', [$salesmanName]);
+        if ($salesmanBean) {
+          $orderBean->salesman_id = (int)$salesmanBean->id;
+          if (isset($salesmanBean->incentive)) {
+            $orderBean->incentive = $salesmanBean->incentive;
+          }
+        }
+      }
+
+      $orderId = R::store($orderBean);
+      foreach ($customerOrderItems as $orderItem) {
+        $variance = $orderItem['variance'];
+        $product = $orderItem['product'];
+        $itemBean = R::dispense('customer_order_item');
+        $itemBean->customer_order_id = $orderId;
+        $itemBean->product_id = (int)$product->id;
+        $itemBean->product_variance_id = (int)$variance->id;
+        $itemBean->quantity = $orderItem['quantity'];
+        $itemBean->price = $orderItem['price'];
+        $itemBean->cost = (float)$variance->cost;
+        $itemBean->name = $product->name;
+        $itemBean->description = $variance->particulars;
+        $itemBean->delivery_date = $orderDate;
+        $itemBean->created_by = uid();
+        $itemBean->branch_id = isset($branch_id)
+          ? (int)$branch_id
+          : (isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1);
+        R::store($itemBean);
+      }
+
+      redir(ROOT . "/customer/details/$customer_id");
+      exit;
+    }
+  }
+
+  if (isset($post->save) && !isset($post->place_order) && $invoicePriceError === '') {
     if (customerOrderExceedsDueLimit($customer_id, $invoiceOrderTotal)) {
       $currentBalance = customerLedgerBalance($customer_id);
       $projectedBalance = $currentBalance + $invoiceOrderTotal;
@@ -210,6 +299,9 @@ if (METHOD == 'edit' && defined('ID')) {
 <form method="post">
   <?php if ($invoicePriceError !== ''): ?>
     <div class="alert alert-danger" role="alert"><?= htmlspecialchars($invoicePriceError, ENT_QUOTES, 'UTF-8') ?></div>
+  <?php endif; ?>
+  <?php if ($placeOrderError !== ''): ?>
+    <div class="alert alert-danger" role="alert"><?= htmlspecialchars($placeOrderError, ENT_QUOTES, 'UTF-8') ?></div>
   <?php endif; ?>
   <?php
     if(isset($post->customer_order_id)){
@@ -462,7 +554,13 @@ if (METHOD == 'edit' && defined('ID')) {
               </div>
               <div class="col-sm-auto btn-page">
                 <!-- <a href="../application/invoice-view.html" class="btn btn-outline-secondary">Preview</a> -->
-                <button class="btn btn-outline-primary" name="save">Save</button>
+                <?php if ((METHOD == 'edit' && defined('ID')) || isset($post->customer_order_id)): ?>
+                  <button class="btn btn-outline-primary" type="submit" name="save" value="1">Save</button>
+                <?php else: ?>
+                  <!-- Uncomment Save to use the existing invoice-creation path. -->
+                  <!-- <button class="btn btn-outline-primary" type="submit" name="save" value="1">Save</button> -->
+                  <button class="btn btn-primary" type="submit" name="place_order" value="1">Place Order</button>
+                <?php endif; ?>
                 <!-- <button class="btn btn-primary">Create & Send</button> -->
               </div>
             </div>
