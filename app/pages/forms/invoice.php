@@ -1,4 +1,13 @@
 <?php
+require_once __DIR__ . '/../../../core/customer_balance.php';
+
+global $post, $branch_id;
+$post = isset($post) && is_object($post) ? $post : (object) [];
+$branch_id = isset($branch_id)
+  ? (int) $branch_id
+  : (isset($_SESSION['branch_id']) ? (int) $_SESSION['branch_id'] : 1);
+$cp = [];
+
 $obj = R::dispense("invoice");
 $customer_id = isset($post->customer_id) ? (int) $post->customer_id : 0;
 $products = (isset($post->product) && is_array($post->product)) ? $post->product : [];
@@ -110,7 +119,6 @@ if (METHOD == 'edit' && defined('ID')) {
   }
 } else {
   $obj->status = "New";
-  $cp = [];
   if ($customer_id > 0) {
     $obj->customer_id = $customer_id;
 	$cp = toA("customer_product_variance", "product_variance_id", "price", "customer_id = '$customer_id'");
@@ -230,10 +238,11 @@ if (METHOD == 'edit' && defined('ID')) {
   }
 
   if (isset($post->save) && !isset($post->place_order) && $invoicePriceError === '') {
-    if (customerOrderExceedsDueLimit($customer_id, $invoiceOrderTotal)) {
-      $currentBalance = customerLedgerBalance($customer_id);
+    if (call_user_func('customerOrderExceedsDueLimit', $customer_id, $invoiceOrderTotal)) {
+      $currentBalance = (float) call_user_func('customerLedgerBalance', $customer_id);
       $projectedBalance = $currentBalance + $invoiceOrderTotal;
-      $invoiceBalanceWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", invoice total RM " . number_format($invoiceOrderTotal, 2) . ", due limit RM " . number_format(customerDueLimit($customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
+      $dueLimit = (float) call_user_func('customerDueLimit', $customer_id);
+      $invoiceBalanceWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", invoice total RM " . number_format($invoiceOrderTotal, 2) . ", due limit RM " . number_format($dueLimit, 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
     }
     foreach ($post->product as $id => $qty) {
       $qty = (float)$qty;

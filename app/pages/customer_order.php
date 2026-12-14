@@ -129,10 +129,10 @@ if (isset($post->bulk_action)) {
     foreach ($itemsBeans as $item) {
       $orderTotal += (float)$item->quantity * (float)$item->price;
     }
-    $currentBalance = customerLedgerBalance($orderBean->customer_id);
+    $currentBalance = \customerLedgerBalance($orderBean->customer_id);
     $projectedBalance = $currentBalance + $orderTotal;
-    if (customerOrderExceedsDueLimit($orderBean->customer_id, $orderTotal)) {
-      $bulkApprovalWarnings[] = "Order #{$selectedOrderId}: projected balance RM " . number_format($projectedBalance, 2) . " exceeds due limit RM " . number_format(customerDueLimit($orderBean->customer_id), 2) . ".";
+    if (\customerOrderExceedsDueLimit($orderBean->customer_id, $orderTotal)) {
+      $bulkApprovalWarnings[] = "Order #{$selectedOrderId}: projected balance RM " . number_format($projectedBalance, 2) . " exceeds due limit RM " . number_format(\customerDueLimit($orderBean->customer_id), 2) . ".";
     }
 
     $lastInvoiceId = 0;
@@ -188,10 +188,10 @@ if(isset($post->approve_id)){
     foreach ($itemsBeans as $item) {
       $orderTotal += (float)$item->quantity * (float)$item->price;
     }
-    $currentBalance = customerLedgerBalance($orderBean->customer_id);
+    $currentBalance = \customerLedgerBalance($orderBean->customer_id);
     $projectedBalance = $currentBalance + $orderTotal;
-    if (customerOrderExceedsDueLimit($orderBean->customer_id, $orderTotal)) {
-      $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(customerDueLimit($orderBean->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
+    if (\customerOrderExceedsDueLimit($orderBean->customer_id, $orderTotal)) {
+      $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(\customerDueLimit($orderBean->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
     }
 
     $lastInvoiceId = 0;
@@ -223,10 +223,10 @@ if (isset($get) && isset($get->approve_form)) {
     foreach ($items as $item) {
       $orderTotal += (float)$item->quantity * (float)$item->price;
     }
-    $currentBalance = customerLedgerBalance($order->customer_id);
+    $currentBalance = \customerLedgerBalance($order->customer_id);
     $projectedBalance = $currentBalance + $orderTotal;
-    if (customerOrderExceedsDueLimit($order->customer_id, $orderTotal)) {
-      $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(customerDueLimit($order->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
+    if (\customerOrderExceedsDueLimit($order->customer_id, $orderTotal)) {
+      $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(\customerDueLimit($order->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
     }
 
     $lastInvoiceId = 0;

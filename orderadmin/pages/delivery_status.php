@@ -185,6 +185,34 @@ if (isset($post->deliver)) {
         word-wrap: break-word
       }
 
+      @media (max-width: 576px) {
+        .orders .customer-item {
+          border: 1px solid #111;
+          border-radius: 24px;
+          box-shadow: 0 5px 16px rgba(31, 45, 61, .08);
+          padding: 0;
+        }
+
+        .orders .customer-item table {
+          border: 0 !important;
+          border-collapse: collapse !important;
+        }
+
+        .orders .customer-item table th,
+        .orders .customer-item table td {
+          border-left: 0 !important;
+          border-right: 0 !important;
+        }
+
+        .orders .customer-item table > :not(caption):first-of-type > tr:first-child > * {
+          border-top: 0 !important;
+        }
+
+        .orders .customer-item table > :not(caption):last-of-type > tr:last-child > * {
+          border-bottom: 0 !important;
+        }
+      }
+
       .orders .toggle-store-info.hide-info {
         display: table
       }
