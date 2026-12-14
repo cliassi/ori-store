@@ -186,6 +186,11 @@ if (isset($post->deliver)) {
       }
 
       @media (max-width: 576px) {
+        .orders {
+          padding-left: 14px;
+          padding-right: 14px;
+        }
+
         .orders .customer-item {
           border: 1px solid #111;
           border-radius: 24px;
