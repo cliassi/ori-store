@@ -1,4 +1,6 @@
 <?php
+global $c;
+
 $button = "<a href='' class='has-checkbox hidden'><span><input type='checkbox' id='all-order' checked data-type='all'> Order</span></a>";
 
 if(isset($post->delivery_staff) && isset($post->assign)){
@@ -302,8 +304,6 @@ if (isset($post->collect)) {
         gap: 10px;
       }
 
-      select {}
-
       /* Cards inside .orders */
       .orders {
         padding-bottom: 90px
@@ -558,10 +558,6 @@ if (isset($post->collect)) {
         /*		border: solid 1px #ccc;*/
       }
 
-      th span:nth-child(n+0) {
-        /* width: 55px; */
-      }
-
       td span:nth-child(n+0) {
         width: 20px;
       }
@@ -784,7 +780,10 @@ if (isset($post->collect)) {
       </div>
     </div>
 
+    <input type="hidden" id="collect-current-uid" value="<?php echo (int)$uid; ?>">
     <script type="text/javascript">
+      const collectUid = Number(document.getElementById('collect-current-uid').value || 0);
+
       function setItemId(id) {
         $('#invoice_item_id').val(id);
       }
@@ -921,7 +920,7 @@ if (isset($post->collect)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: collectUid
           })
           .done((response) => {
             $('.orders').html(response);
@@ -957,7 +956,7 @@ if (isset($post->collect)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: collectUid
           })
           .done((response) => {
             $('.orders').html(response);
@@ -1035,7 +1034,7 @@ if (isset($post->collect)) {
               collection: collection,
               pendingList: pendingList,
               deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: collectUid
             })
             .done((response) => {
               $('.orders').html(response);
