@@ -332,7 +332,7 @@ if (isset($post) && ((isset($post->delete_id) && $post->delete_id) || (isset($po
 // Fetch all customer orders without a date range or row cap.
 $customerOrderColumns = [];
 try {
-    $customerOrderColumns = R::inspect('customer_order');
+    $customerOrderColumns = R::getColumns('customer_order');
 } catch (Throwable $error) {
     $customerOrderColumns = [];
 }

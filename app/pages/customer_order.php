@@ -373,7 +373,7 @@ if (isset($get) && isset($get->detail)) {
               global $c;
               $customerOrderColumns = [];
               try {
-                $customerOrderColumns = R::inspect('customer_order');
+                $customerOrderColumns = R::getColumns('customer_order');
               } catch (Throwable $error) {
                 $customerOrderColumns = [];
               }
