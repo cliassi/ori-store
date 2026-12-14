@@ -34,7 +34,33 @@ if (isset($post) && !empty($post->update_item_quantity)) {
     }
 }
 
-// Approve the checked items from any number of orders, creating one invoice per order.
+$createOrderItemInvoice = function ($orderId, $customerId, $invoiceDate, $item) {
+    $invoice = R::dispense('invoice');
+    $invoice->customer_id = (int)$customerId;
+    $invoice->customer_order_id = (int)$orderId;
+    $invoice->invoice_date = $invoiceDate ?: today();
+    $invoice->delivery_date = $invoice->invoice_date;
+    $invoice->status = 'approved';
+    $invoice->created_by = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : (function_exists('uid') ? uid() : null);
+    $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
+    $invoiceId = R::store($invoice);
+    if (!$invoiceId) {
+        return 0;
+    }
+
+    $invoiceItem = R::dispense('invoice_item');
+    $invoiceItem->invoice_id = (int)$invoiceId;
+    $invoiceItem->product_id = isset($item['product_id']) ? (int)$item['product_id'] : null;
+    $invoiceItem->product_variance_id = (int)$item['product_variance_id'];
+    $invoiceItem->quantity = (float)$item['quantity'];
+    $invoiceItem->price = (float)$item['price'];
+    $invoiceItem->delivery_date = $invoice->invoice_date;
+    R::store($invoiceItem);
+
+    return (int)$invoiceId;
+};
+
+// Approve checked items, creating one single-item invoice per line.
 if (isset($post) && !empty($post->bulk_approve)) {
     $submittedItemIds = isset($post->bulk_item_ids) ? (array)$post->bulk_item_ids : [];
     $itemIds = [];
@@ -73,27 +99,18 @@ if (isset($post) && !empty($post->bulk_approve)) {
         }
 
         foreach ($ordersToApprove as $orderId => $orderData) {
-            $invoice = R::dispense('invoice');
-            $invoice->customer_id = $orderData['customer_id'];
-            $invoice->customer_order_id = (int)$orderId;
-            $invoice->invoice_date = $orderData['invoice_date'] ?: today();
-            $invoice->delivery_date = $invoice->invoice_date;
-            $invoice->status = 'approved';
-            $invoice->created_by = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : (function_exists('uid') ? uid() : null);
-            $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
-            $invoiceId = R::store($invoice);
-
             $approvedItemIds = [];
             foreach ($orderData['items'] as $item) {
-                $invoiceItem = R::dispense('invoice_item');
-                $invoiceItem->invoice_id = (int)$invoiceId;
-                $invoiceItem->product_id = isset($item['product_id']) ? (int)$item['product_id'] : null;
-                $invoiceItem->product_variance_id = (int)$item['product_variance_id'];
-                $invoiceItem->quantity = (float)$item['quantity'];
-                $invoiceItem->price = (float)$item['price'];
-                $invoiceItem->delivery_date = $invoice->invoice_date;
-                R::store($invoiceItem);
-                $approvedItemIds[] = (int)$item['id'];
+                $invoiceId = $createOrderItemInvoice(
+                    $orderId,
+                    $orderData['customer_id'],
+                    $orderData['invoice_date'],
+                    $item
+                );
+                if ($invoiceId) {
+                    $approvedItemIds[] = (int)$item['id'];
+                    $bulkApprovedItems++;
+                }
             }
 
             if ($approvedItemIds) {
@@ -119,7 +136,6 @@ if (isset($post) && !empty($post->bulk_approve)) {
                     }
                 }
                 $bulkApprovedOrders++;
-                $bulkApprovedItems += count($approvedItemIds);
             }
         }
     }
@@ -230,33 +246,19 @@ if ($approveId) {
     $itemsSql = "SELECT * FROM customer_order_item WHERE customer_order_id = $id AND id IN ($idList)";
     $itemsResult = mysqli_query($c, $itemsSql);
 
-    // Store invoice + invoice_items here (no redirect to invoice page)
-    $invoice = R::dispense('invoice');
-    $invoice->customer_id = (int)$order->customer_id;
-    $invoice->customer_order_id = (int)$order->id;
-    $invoice->invoice_date = isset($order->invoice_date) ? $order->invoice_date : today();
-    $invoice->delivery_date = $invoice->invoice_date;
-    $invoice->status = 'approved';
-    $invoice->created_by = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : (function_exists('uid') ? uid() : null);
-    $invoice->branch_id = isset($_SESSION['branch_id']) ? $_SESSION['branch_id'] : 1;
-    $invoiceId = R::store($invoice);
-
     $approvedItemIds = [];
-    while ($item = mysqli_fetch_object($itemsResult)) {
-        $varianceId = isset($item->product_variance_id) ? (int)$item->product_variance_id : 0;
+    while ($item = mysqli_fetch_assoc($itemsResult)) {
+        $varianceId = isset($item['product_variance_id']) ? (int)$item['product_variance_id'] : 0;
         if ($varianceId <= 0) continue;
 
-        $ii = R::dispense('invoice_item');
-        $ii->invoice_id = (int)$invoiceId;
-        $ii->product_id = isset($item->product_id) ? (int)$item->product_id : null;
-        $ii->product_variance_id = $varianceId;
-        $ii->quantity = isset($item->quantity) ? (float)$item->quantity : 0;
-        $ii->price = isset($item->price) ? (float)$item->price : 0;
-        $ii->delivery_date = $invoice->invoice_date;
-        R::store($ii);
-
-        if (isset($item->id)) {
-            $approvedItemIds[] = (int)$item->id;
+        $invoiceId = $createOrderItemInvoice(
+            (int)$order->id,
+            (int)$order->customer_id,
+            isset($order->invoice_date) ? $order->invoice_date : null,
+            $item
+        );
+        if ($invoiceId && isset($item['id'])) {
+            $approvedItemIds[] = (int)$item['id'];
         }
     }
 

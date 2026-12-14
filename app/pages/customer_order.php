@@ -22,6 +22,31 @@ $notifyCustomerOrderApproval = function ($customerId, $orderId) {
   }
 };
 
+$createSingleItemInvoice = function ($order, $item) {
+  $invoice = R::dispense('invoice');
+  $invoice->customer_id = (int)$order->customer_id;
+  $invoice->customer_order_id = (int)$order->id;
+  $invoice->invoice_date = $order->invoice_date ?: today();
+  $invoice->delivery_date = $invoice->invoice_date;
+  $invoice->status = 'approved';
+  $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
+  $invoiceId = R::store($invoice);
+  if (!$invoiceId) {
+    return 0;
+  }
+
+  $invoiceItem = R::dispense('invoice_item');
+  $invoiceItem->invoice_id = (int)$invoiceId;
+  $invoiceItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
+  $invoiceItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
+  $invoiceItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
+  $invoiceItem->price = isset($item->price) ? (float)$item->price : 0.0;
+  $invoiceItem->delivery_date = $invoice->invoice_date;
+  R::store($invoiceItem);
+
+  return (int)$invoiceId;
+};
+
 if (isset($post) && !empty($post->update_item_quantity)) {
   $sendQuantityResponse = function ($statusCode, $payload) {
     if (ob_get_level() > 0) {
@@ -110,30 +135,18 @@ if (isset($post->bulk_action)) {
       $bulkApprovalWarnings[] = "Order #{$selectedOrderId}: projected balance RM " . number_format($projectedBalance, 2) . " exceeds due limit RM " . number_format(customerDueLimit($orderBean->customer_id), 2) . ".";
     }
 
-    $invoice = R::dispense('invoice');
-    $invoice->customer_id = (int)$orderBean->customer_id;
-    $invoice->customer_order_id = $selectedOrderId;
-    $invoice->invoice_date = $orderBean->invoice_date;
-    $invoice->delivery_date = $orderBean->invoice_date;
-    $invoice->status = 'approved';
-    $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
-    $invoiceId = R::store($invoice);
-
+    $lastInvoiceId = 0;
     foreach ($itemsBeans as $item) {
-      $invoiceItem = R::dispense('invoice_item');
-      $invoiceItem->invoice_id = $invoiceId;
-      $invoiceItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
-      $invoiceItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
-      $invoiceItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
-      $invoiceItem->price = isset($item->price) ? (float)$item->price : 0.0;
-      R::store($invoiceItem);
+      $lastInvoiceId = $createSingleItemInvoice($orderBean, $item) ?: $lastInvoiceId;
     }
 
-    $orderBean->status = 'ordered';
-    $orderBean->invoice_id = $invoiceId;
-    R::store($orderBean);
-    $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
-    $processedOrders++;
+    if ($lastInvoiceId) {
+      $orderBean->status = 'ordered';
+      $orderBean->invoice_id = $lastInvoiceId;
+      R::store($orderBean);
+      $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
+      $processedOrders++;
+    }
   }
 
   if ($bulkAction === 'approve' || $bulkAction === 'delete') {
@@ -181,32 +194,17 @@ if(isset($post->approve_id)){
       $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(customerDueLimit($orderBean->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
     }
 
-    // Insert into invoice
-    $invoice = R::dispense('invoice');
-    $invoice->customer_id = (int)$orderBean->customer_id;
-    $invoice->customer_order_id = $approve_id;
-    $invoice->invoice_date = $orderBean->invoice_date;
-    $invoice->delivery_date = $orderBean->invoice_date;
-    $invoice->status = 'approved';
-    $invoice->branch_id = isset($_SESSION['branch_id']) ? $_SESSION['branch_id'] : 1;
-    $invoice_id = R::store($invoice);
-
-    // Insert each item into invoice_item
+    $lastInvoiceId = 0;
     foreach ($itemsBeans as $item) {
-      $invItem = R::dispense('invoice_item');
-      $invItem->invoice_id = $invoice_id;
-      $invItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
-      $invItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
-      $invItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
-      $invItem->price = isset($item->price) ? (float)$item->price : 0.0;
-      R::store($invItem);
+      $lastInvoiceId = $createSingleItemInvoice($orderBean, $item) ?: $lastInvoiceId;
     }
 
-    // Update order as approved
-    $orderBean->status = 'ordered';
-    $orderBean->invoice_id = $invoice_id;
-    R::store($orderBean);
-    $notifyCustomerOrderApproval($orderBean->customer_id, $approve_id);
+    if ($lastInvoiceId) {
+      $orderBean->status = 'ordered';
+      $orderBean->invoice_id = $lastInvoiceId;
+      R::store($orderBean);
+      $notifyCustomerOrderApproval($orderBean->customer_id, $approve_id);
+    }
   }
 
 }
@@ -231,29 +229,17 @@ if (isset($get) && isset($get->approve_form)) {
       $orderApprovalWarning = "Invoice warning. Current balance RM " . number_format($currentBalance, 2) . ", order total RM " . number_format($orderTotal, 2) . ", due limit RM " . number_format(customerDueLimit($order->customer_id), 2) . ", projected balance RM " . number_format($projectedBalance, 2) . ".";
     }
 
-    $invoice = R::dispense('invoice');
-    $invoice->customer_id = (int)$order->customer_id;
-    $invoice->customer_order_id = (int)$order->id;
-    $invoice->invoice_date = $order->invoice_date;
-    $invoice->delivery_date = $order->invoice_date;
-    $invoice->status = 'approved';
-    $invoice->branch_id = isset($_SESSION['branch_id']) ? $_SESSION['branch_id'] : 1;
-    $invoice_id = R::store($invoice);
-
+    $lastInvoiceId = 0;
     foreach ($items as $item) {
-      $invItem = R::dispense('invoice_item');
-      $invItem->invoice_id = (int)$invoice_id;
-      $invItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
-      $invItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
-      $invItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
-      $invItem->price = isset($item->price) ? (float)$item->price : 0.0;
-      R::store($invItem);
+      $lastInvoiceId = $createSingleItemInvoice($order, $item) ?: $lastInvoiceId;
     }
 
-    $order->status = 'ordered';
-    $order->invoice_id = $invoice_id;
-    R::store($order);
-    $notifyCustomerOrderApproval($order->customer_id, $id);
+    if ($lastInvoiceId) {
+      $order->status = 'ordered';
+      $order->invoice_id = $lastInvoiceId;
+      R::store($order);
+      $notifyCustomerOrderApproval($order->customer_id, $id);
+    }
   }
 
   // redir('?page=customer_order');

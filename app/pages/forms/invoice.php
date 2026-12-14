@@ -180,29 +180,33 @@ if (METHOD == 'edit' && defined('ID')) {
       $orderDate = isset($post->date) && trim((string)$post->date) !== ''
         ? trim((string)$post->date)
         : today();
-      $orderBean = R::dispense('customer_order');
-      $orderBean->status = 'New';
-      $orderBean->customer_id = $customer_id;
-      $orderBean->invoice_date = $orderDate;
-      $orderBean->delivery_date = $orderDate;
-      $orderBean->created_by = uid();
-
       $salesmanName = isset($post->salesman) ? trim((string)$post->salesman) : '';
-      if ($salesmanName !== '') {
-        $orderBean->salesman = $salesmanName;
-        $salesmanBean = R::findOne('staff_salary', 'name=?', [$salesmanName]);
+      $salesmanBean = $salesmanName !== ''
+        ? R::findOne('staff_salary', 'name=?', [$salesmanName])
+        : null;
+
+      foreach ($customerOrderItems as $orderItem) {
+        $orderBean = R::dispense('customer_order');
+        $orderBean->status = 'New';
+        $orderBean->customer_id = $customer_id;
+        $orderBean->invoice_date = $orderDate;
+        $orderBean->delivery_date = $orderDate;
+        $orderBean->created_by = uid();
+
+        if ($salesmanName !== '') {
+          $orderBean->salesman = $salesmanName;
+        }
         if ($salesmanBean) {
           $orderBean->salesman_id = (int)$salesmanBean->id;
           if (isset($salesmanBean->incentive)) {
             $orderBean->incentive = $salesmanBean->incentive;
           }
         }
-      }
 
-      $orderId = R::store($orderBean);
-      foreach ($customerOrderItems as $orderItem) {
         $variance = $orderItem['variance'];
         $product = $orderItem['product'];
+        $orderId = R::store($orderBean);
+
         $itemBean = R::dispense('customer_order_item');
         $itemBean->customer_order_id = $orderId;
         $itemBean->product_id = (int)$product->id;
