@@ -291,7 +291,7 @@ if (isset($post->save)) {
     display: table-row-group;
   }
 </style>
-<div class="text-center"><h3>Order List</h3></div>
+<div class="text-center"><h3>Confirmed Order</h3></div>
 <table class="table table-bordered table-hover table-striped table-customer">
   <thead>
     <tr>
