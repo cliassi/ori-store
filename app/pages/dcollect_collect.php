@@ -315,7 +315,7 @@ x
   }
 </style>
 <div class="text-center position-relative">
-  <h3>Pending Collect</h3>
+  <h3>Assigned Order</h3>
   <div style="position: absolute; top: 0; right: 20px;">
     <select id="delivery-staff-filter" class="form-select form-select-sm" style="min-width: 150px;">
       <option value="">All Staff</option>
@@ -333,7 +333,7 @@ x
     <tr>
       <th class='hidden'>
         <a href='' class='has-checkbox'><span><input type='checkbox' checked='true' id='all-order' data-type='all'> Order</span></a>
-        <a href='' class='has-checkbox'><span><input type='checkbox' id='delivery-list' class='delivery-list' data-type='delivery-list'> Order List</span></a>
+        <a href='' class='has-checkbox'><span><input type='checkbox' id='delivery-list' class='delivery-list' data-type='delivery-list'> Confirmed Order</span></a>
         <a href='' class='has-checkbox'><span><input type='checkbox' id='pending-only' data-type='all-pending'> Pending</span></a>
         <a href='' class='has-checkbox hidden'><span><input type='checkbox' id='collection-list' class='collection-list' data-type='collection-list'> Collection List</span></a>
         <!-- <span><input type='check='pending-list' data-type='pending-list'> Pending Delivery List</span> -->

@@ -313,7 +313,7 @@ if (isset($get) && isset($get->detail)) {
   <div class="col-sm-12">
     <div class="card">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h5 class="mb-0">Customer Orders</h5>
+        <h5 class="mb-0">Pending Order</h5>
       </div>
       <div class="card-body">
         <?php

@@ -153,7 +153,7 @@ elseif (isset($post->deliver)) {
   }
 </style>
 <div class="text-center position-relative">
-  <h3>Delivery Status</h3>
+  <h3>Out for Delivery</h3>
   <div style="position: absolute; top: 0; right: 20px;">
     <select id="delivery-staff-filter" class="form-select form-select-sm" style="min-width: 150px;">
       <option value="">All Staff</option>
