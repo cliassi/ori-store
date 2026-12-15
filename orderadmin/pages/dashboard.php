@@ -85,7 +85,7 @@
 </style>
 
 <div class="menu-header">
-    <h1>Dashboard</h1>
+    <h1>Dashboard Store</h1>
 </div>
 
 <?php

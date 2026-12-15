@@ -1,4 +1,6 @@
 <?php
+global $c;
+
 $button = "<a href='' class='has-checkbox hidden'><span><input type='checkbox' id='all-order' checked data-type='all'> Order</span></a>";
 
 if (isset($post->deliver)) {
@@ -134,8 +136,6 @@ if (isset($post->deliver)) {
         gap: 10px;
       }
 
-      select {}
-
       /* Cards inside .orders */
       .orders {
         padding-bottom: 90px
@@ -169,6 +169,10 @@ if (isset($post->deliver)) {
         overflow: hidden;
         width: 100% !important;
         padding: 5px;
+      }
+
+      .orders .customer-item .cust-toggle {
+        display: none !important;
       }
 
       .orders .customer-item table {
@@ -381,10 +385,6 @@ if (isset($post->deliver)) {
         /*		border: solid 1px #ccc;*/
       }
 
-      th span:nth-child(n+0) {
-        /* width: 55px; */
-      }
-
       td span:nth-child(n+0) {
         width: 20px;
       }
@@ -456,7 +456,7 @@ if (isset($post->deliver)) {
         </table>
       </div>
     </div>
-    <div class='orders'></div>
+    <div class='orders' data-uid="<?php print isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : 0; ?>"></div>
 
     <?php
     $deliveryStaff = select('distinct name, incentive', 'staff_salary', "category='Delivery Staff'");
@@ -702,7 +702,7 @@ if (isset($post->deliver)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: Number($('.orders').attr('data-uid'))
           })
           .done((response) => {
             $('.orders').html(response);
@@ -738,7 +738,7 @@ if (isset($post->deliver)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: Number($('.orders').attr('data-uid'))
           })
           .done((response) => {
             $('.orders').html(response);
@@ -816,7 +816,7 @@ if (isset($post->deliver)) {
               collection: collection,
               pendingList: pendingList,
               deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: Number($('.orders').attr('data-uid'))
             })
             .done((response) => {
               $('.orders').html(response);
