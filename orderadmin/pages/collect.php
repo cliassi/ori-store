@@ -568,7 +568,7 @@ if (isset($post->collect)) {
       }
     </style>
     <div class="text-center mb-3-3 position-relative" style="background: linear-gradient(135deg, #1e90ff 0%, #00bfff 100%); padding: 20px 15px; margin: -8px -8px 0px -8px; border-radius: 0 0 20px 20px; box-shadow: 0 4px 12px rgba(30, 144, 255, 0.3);">
-      <h1 class="h3 mb-0" style="color: white; font-weight: 600; text-shadow: 0 2px 4px rgba(0,0,0,0.2);">Pen Collect</h1>
+      <h1 class="h3 mb-0" style="color: white; margin-left: -40px; font-weight: 600; text-shadow: 0 2px 4px rgba(0,0,0,0.2);">Assigned Order</h1>
       <div style="position: absolute; top: 15px; right: 15px; text-align:right;">
         <?php if ($isDeliveryStaff) { ?>
           <!-- Hidden select retained for JS value -->

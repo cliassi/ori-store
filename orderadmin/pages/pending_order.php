@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../functions.php';
+global $c;
 
 $button = "<a href='' class='has-checkbox hidden'><span><input type='checkbox' id='all-order' checked data-type='all'> Order</span></a>";
 
@@ -297,8 +298,6 @@ if (isset($post->collect)) {
         gap: 10px;
       }
 
-      select {}
-
       /* Cards inside .orders */
       .orders {
         padding-bottom: 90px
@@ -517,10 +516,6 @@ if (isset($post->collect)) {
         /*		border: solid 1px #ccc;*/
       }
 
-      th span:nth-child(n+0) {
-        /* width: 55px; */
-      }
-
       td span:nth-child(n+0) {
         width: 20px;
       }
@@ -587,6 +582,7 @@ if (isset($post->collect)) {
 
             // Category product columns removed for mobile-only area list
             print "</tr>";
+            ?>
           </tbody>
         </table>
       </div>
@@ -598,7 +594,7 @@ if (isset($post->collect)) {
       <button type="button" class="btn btn-primary btn-sm" id="change-delivery-date">Change Delivery Date</button>
     </div>
 
-    <div class='orders'></div>
+    <div class='orders' data-user-id="<?php echo $uid; ?>"></div>
     <?php
     $deliveryStaff = select('distinct name, incentive', 'staff_salary', "category='Delivery Staff'");
     ?>
@@ -749,6 +745,9 @@ if (isset($post->collect)) {
     </div>
 
     <script type="text/javascript">
+      var ordersContainer = document.querySelector('.orders');
+      var pendingOrderUserId = ordersContainer ? parseInt(ordersContainer.getAttribute('data-user-id'), 10) || 0 : 0;
+
       var __canEditPriceQty = <?php echo canEditPriceAndQuantity() ? 'true' : 'false'; ?>;
       var __canEditAnything = <?php echo canEditAnything() ? 'true' : 'false'; ?>;
 
@@ -897,7 +896,7 @@ if (isset($post->collect)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: pendingOrderUserId
           })
           .done((response) => {
             $('.orders').html(response);
@@ -933,7 +932,7 @@ if (isset($post->collect)) {
             collection: collection,
             pendingList: pendingList,
             deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: pendingOrderUserId
           })
           .done((response) => {
             $('.orders').html(response);
@@ -1011,7 +1010,7 @@ if (isset($post->collect)) {
               collection: collection,
               pendingList: pendingList,
               deliveryStaff: deliveryStaff,
-              UID: <?php print $_SESSION['UID']; ?>
+              UID: pendingOrderUserId
             })
             .done((response) => {
               $('.orders').html(response);

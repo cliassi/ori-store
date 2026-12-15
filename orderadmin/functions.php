@@ -563,18 +563,18 @@ function orderadminDashboardItems()
         // Row 2
         ['label' => 'Expenses', 'icon' => 'receipt-tax', 'page' => 'expenses'],
         ['label' => 'Product +', 'icon' => 'plus-circle', 'page' => 'product_add'],
-        ['label' => 'Order Approval', 'icon' => 'clipboard', 'page' => 'customer_order'],
-        ['label' => 'Order List', 'icon' => 'view-list', 'page' => 'order'],
+        ['label' => 'Pending Order', 'icon' => 'clipboard', 'page' => 'customer_order'],
+        ['label' => 'Confirmed Order', 'icon' => 'view-list', 'page' => 'order'],
         // Row 3
         ['label' => 'Daily Sales', 'icon' => 'chart-bar', 'page' => 'daily_sales'],
         ['label' => 'File Manager', 'icon' => 'credit-card', 'page' => 'file'],
         ['label' => 'Supplier Due', 'icon' => 'user-circle', 'page' => 'supplier_due'],
-        ['label' => 'Pending Collect', 'icon' => 'view-list', 'page' => 'collect'],
+        ['label' => 'Assigned Order', 'icon' => 'view-list', 'page' => 'collect'],
         // Row 4
         ['label' => 'Daily Order', 'icon' => 'document-text', 'page' => 'daily_order'],
         ['label' => 'CnR Report', 'icon' => 'clipboard-list', 'page' => 'cnr'],
         ['label' => 'Pending Order', 'icon' => 'clipboard', 'page' => 'pending_order'],
-        ['label' => 'Delivery Status', 'icon' => 'clipboard', 'page' => 'delivery_status'],
+        ['label' => 'Out for Delivery', 'icon' => 'clipboard', 'page' => 'delivery_status'],
         ['label' => 'Permission', 'icon' => 'admin_panel_settings', 'page' => 'permission', 'admin_only' => true],
     ];
 }
