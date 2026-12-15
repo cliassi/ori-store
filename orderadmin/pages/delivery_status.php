@@ -421,7 +421,7 @@ if (isset($post->deliver)) {
     </div>
     <div class="container-fluid p-2 mobile-container">
       <div class="table-responsive">
-        <table class="table table-bordered table-hover table-striped table-customer w-100">
+        <table class="table table-hover table-striped table-customer w-100">
           <thead>
             <tr>
               <th>
