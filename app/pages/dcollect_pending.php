@@ -59,7 +59,7 @@
   }
 </style>
 <div class="text-center">
-  <h3>Pending Order</h3>
+  <h3>Pending Delivery</h3>
   <label style="font-weight: normal; float: right; margin-top:-30px; margin-right: 30px">
     <input type="checkbox" id="check-all-orders"> Select all
   </label>
