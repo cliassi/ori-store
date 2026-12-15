@@ -100,13 +100,13 @@ $menus = [
 
     'name' => 'Order n Delivery',
     'children' => [
-      'dcollect_order' => 'Order List',
-      'dcollect_collect' => 'Pending Collect',
+      'customer_order' => 'Pending Order',
+      'dcollect_order' => 'Confirmed Order',
+      'dcollect_collect' => 'Assigned Order',
       // 'dcollect_delivery'=>'Delivery Status',
-      'dcollect_delivery_status' => 'Delivery Status',
+      'dcollect_delivery_status' => 'Out for Delivery',
       'dcollect_pending' => 'Pending Order',
       'cnr' => 'C n R Report',
-      'customer_order' => 'Pending Customer Order',
       // 'delivery2'=>'Report',
       // 'dcollect'=>'Order,Pending, Delivery',
       // 'customer'=>'Deliver',
