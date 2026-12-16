@@ -513,9 +513,15 @@ $pdf->Cell(140, 0, "");
 // $pdf->Cell(0, 6, "Issued by: ".username($object->entry_by), 'T', 0, 'R');
 
 // $pdf->Output('I', COMPANY."$ref.pdf");
-$pdf->Output("docs/$ref.pdf",'F');
-$generatedFiles = convertPdfToImages("docs/$ref.pdf", $ref);
-unlink("docs/$ref.pdf");
+$pdfPath = __DIR__ . "/docs/$ref.pdf";
+$pdf->Output($pdfPath, 'F');
+try {
+    $generatedFiles = convertPdfToImages($pdfPath, $ref);
+    @unlink($pdfPath);
+} catch (Throwable $error) {
+    error_log('Store invoice image conversion failed: ' . $error->getMessage());
+    sendStorePdfFallback($pdfPath);
+}
 $imagePath = __DIR__ . '/docs/' . $ref . '.jpg';
 if (!is_file($imagePath) && $generatedFiles && is_file($generatedFiles[0])) {
     if (!copy($generatedFiles[0], $imagePath)) {
@@ -692,29 +698,107 @@ echo <<<HTML
 HTML;
 
 
-function convertPdfToImages($pdfFilename, $outputName){
-    $pdfPath = __DIR__ . '/' . $pdfFilename;
-    $outputBase = __DIR__ . '/' . $outputName;
-    $pdftoppm = 'C:\\poppler\\Library\\bin\\pdftoppm.exe'; // Use your actual path
+function resolveStorePdfToPpm()
+{
+    $programFiles = getenv('ProgramFiles');
+    $programFilesX86 = getenv('ProgramFiles(x86)');
+    $candidates = [
+        getenv('PDFTOPPM_PATH'),
+        '/usr/bin/pdftoppm',
+        '/usr/local/bin/pdftoppm',
+        '/opt/homebrew/bin/pdftoppm',
+        'C:\\poppler\\Library\\bin\\pdftoppm.exe',
+    ];
+    if ($programFiles) {
+        $candidates[] = $programFiles . '\\poppler\\Library\\bin\\pdftoppm.exe';
+    }
+    if ($programFilesX86) {
+        $candidates[] = $programFilesX86 . '\\poppler\\Library\\bin\\pdftoppm.exe';
+    }
+    foreach ([$programFiles, $programFilesX86, 'C:/tools'] as $searchRoot) {
+        if (!$searchRoot) continue;
+        $pattern = rtrim(str_replace('\\', '/', $searchRoot), '/') . '/poppler*/Library/bin/pdftoppm.exe';
+        foreach ((array) glob($pattern) as $match) {
+            $candidates[] = $match;
+        }
+    }
 
-    if (!file_exists($pdfPath)) {
+    foreach ($candidates as $candidate) {
+        $candidate = trim((string) $candidate, " \t\n\r\0\x0B\"");
+        if ($candidate !== '' && is_file($candidate)) {
+            return $candidate;
+        }
+    }
+
+    if (function_exists('shell_exec')) {
+        $lookupCommand = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN'
+            ? 'where pdftoppm 2>NUL'
+            : 'command -v pdftoppm 2>/dev/null';
+        $located = shell_exec($lookupCommand);
+        foreach (preg_split('/\r\n|\r|\n/', (string) $located) as $candidate) {
+            $candidate = trim($candidate, " \t\n\r\0\x0B\"");
+            if ($candidate !== '' && is_file($candidate)) {
+                return $candidate;
+            }
+        }
+    }
+
+    return '';
+}
+
+function convertPdfToImages($pdfPath, $outputName)
+{
+    if (!function_exists('shell_exec')) {
+        throw new Exception('shell_exec is disabled; Poppler cannot convert this PDF to an image.');
+    }
+    if (!is_file($pdfPath)) {
         throw new Exception("PDF file not found: $pdfPath");
     }
-
-    $cmd = "\"$pdftoppm\" -jpeg \"$pdfPath\" \"$outputBase\" 2>&1";
-    $output = shell_exec($cmd);
-
-    // Output files will be: outputName-1.jpg, outputName-2.jpg, etc.
-    $generatedFiles = glob($outputBase . '-*.jpg');
-
-    // Optionally rename them to remove the -1/-2 suffix if only one page
-    if (count($generatedFiles) === 1) {
-        $finalName = __DIR__ . '/docs/' . $outputName . '.jpg';
-        rename($generatedFiles[0], $finalName);
-        return [$finalName];
+    $pdftoppm = resolveStorePdfToPpm();
+    if ($pdftoppm === '') {
+        throw new Exception('Poppler was not found. Set PDFTOPPM_PATH or add pdftoppm to PATH.');
     }
 
-    return $generatedFiles;
+    $docsDir = __DIR__ . '/docs';
+    if (!is_dir($docsDir) || !is_writable($docsDir)) {
+        throw new Exception("Invoice image directory is not writable: $docsDir");
+    }
+    $outputBase = $docsDir . '/' . $outputName . '-tmp-' . str_replace('.', '', uniqid('', true));
+    $command = escapeshellarg($pdftoppm) . ' -jpeg '
+        . escapeshellarg($pdfPath) . ' '
+        . escapeshellarg($outputBase) . ' 2>&1';
+    $output = shell_exec($command);
+    $generatedFiles = glob($outputBase . '-*.jpg');
+    if (!$generatedFiles) {
+        throw new Exception('PDF-to-image conversion failed: ' . trim((string) $output));
+    }
+    natsort($generatedFiles);
+    $generatedFiles = array_values($generatedFiles);
+
+    $imageFiles = [];
+    foreach ($generatedFiles as $index => $generatedFile) {
+        $suffix = $index === 0 ? '' : '-' . ($index + 1);
+        $imagePath = $docsDir . '/' . $outputName . $suffix . '.jpg';
+        if (!copy($generatedFile, $imagePath)) {
+            throw new Exception("Could not write invoice image: $imagePath");
+        }
+        @unlink($generatedFile);
+        $imageFiles[] = $imagePath;
+    }
+    return $imageFiles;
+}
+
+function sendStorePdfFallback($pdfPath)
+{
+    if (!is_file($pdfPath)) {
+        http_response_code(500);
+        exit('Invoice image conversion failed and no PDF fallback is available.');
+    }
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="' . basename($pdfPath) . '"');
+    header('Content-Length: ' . filesize($pdfPath));
+    readfile($pdfPath);
+    exit;
 }
 
 ?>
