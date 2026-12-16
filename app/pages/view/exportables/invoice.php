@@ -123,11 +123,18 @@ class PDF extends FPDF
         global $documentDate;
 
         $this->Ln(35);
+        $headerY = $this->GetY();
+        $headerStartX = $this->GetX();
         $this->SetFont($font2, '', 14);
-        // $this->Cell(80, 6, $title, 0, 0);
-        $this->Cell(95, 6, $documentLabel . ' ' . $documentNo, 'B');
-        $this->Cell(53, 6, '');
-        $this->Cell(43, 6, 'Date : '.df($documentDate), 'B', 0, 'R');
+        $documentText = $documentLabel . ' ' . $documentNo;
+        $documentCellWidth = $this->GetStringWidth($documentText) + 2;
+        $this->Cell($documentCellWidth, 6, $documentText, 'B');
+
+        $paymentMethodX = $headerStartX + 20 + 2 + 50 + 50;
+        $this->SetXY($paymentMethodX, $headerY);
+        $this->Cell(30, 6, 'Date');
+        $this->Cell(2, 6, ':');
+        $this->Cell(50, 6, df($documentDate), 'B', 0, 'R');
 
         // $this->Ln(5);
         // $this->Cell(0, 0, $customer->name);
