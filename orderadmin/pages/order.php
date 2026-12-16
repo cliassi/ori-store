@@ -395,10 +395,25 @@ if(isset($post->assign) && nn($post->delivery_staff)){
         text-decoration: none;
         color: #000;
       }
+
+      .confirmed-order-header {
+        position: relative;
+      }
+
+      .select-all-customer-control {
+        position: absolute;
+        top: 50%;
+        right: 16px;
+        transform: translateY(-50%);
+        cursor: pointer;
+      }
     </style>
                 <?php  print $button; ?>
-    <div class="text-center mb-3-3" style="background: linear-gradient(135deg, #1e90ff 0%, #00bfff 100%); padding: 20px 15px; margin: -8px -8px 0px -8px; border-radius: 0 0 20px 20px; box-shadow: 0 4px 12px rgba(30, 144, 255, 0.3);">
+    <div class="text-center mb-3-3 confirmed-order-header" style="background: linear-gradient(135deg, #1e90ff 0%, #00bfff 100%); padding: 20px 15px; margin: -8px -8px 0px -8px; border-radius: 0 0 20px 20px; box-shadow: 0 4px 12px rgba(30, 144, 255, 0.3);">
       <h1 class="h3 mb-0" style="color: white; font-weight: 600; text-shadow: 0 2px 4px rgba(0,0,0,0.2);">Confirmed Order</h1>
+      <label class="select-all-customer-control mb-0" title="Select all customers">
+        <input type="checkbox" id="select-all-customers" aria-label="Select all customers">
+      </label>
     </div>
     <div class="container-fluid p-2 mobile-container">
       <div class="table-responsive">
@@ -616,6 +631,41 @@ if(isset($post->assign) && nn($post->delivery_staff)){
         dateModal.show();
       }
 
+      function syncSelectAllCustomersCheckbox() {
+        const selectAll = document.getElementById('select-all-customers');
+        if (!selectAll) return;
+
+        const customerBoxes = Array.from(document.querySelectorAll('.orders input.selected-customer'));
+        const checkedCount = customerBoxes.filter(function(box) {
+          return box.checked;
+        }).length;
+        selectAll.checked = customerBoxes.length > 0 && checkedCount === customerBoxes.length;
+        selectAll.indeterminate = checkedCount > 0 && checkedCount < customerBoxes.length;
+      }
+
+      document.addEventListener('change', function(e) {
+        if (e.target && e.target.id === 'select-all-customers') {
+          document.querySelectorAll('.orders input.selected-customer').forEach(function(box) {
+            if (box.checked !== e.target.checked) {
+              box.checked = e.target.checked;
+              box.dispatchEvent(new Event('change', {
+                bubbles: true
+              }));
+            }
+          });
+          if (e.target.checked) {
+            if (typeof collapseAllCustomers === 'function') collapseAllCustomers();
+            window.__dcollectCollapsedOnce = true;
+          } else {
+            if (typeof expandAllCustomers === 'function') expandAllCustomers();
+            window.__dcollectCollapsedOnce = false;
+          }
+          syncSelectAllCustomersCheckbox();
+        } else if (e.target && e.target.matches && e.target.matches('.orders input.selected-customer')) {
+          syncSelectAllCustomersCheckbox();
+        }
+      });
+
       $("#update_quantity_button").click(function() {
         const quantity = $('#new-quantity').val();
         const invoice_item_id = $('#invoice_item_id').val();
@@ -628,6 +678,11 @@ if(isset($post->assign) && nn($post->delivery_staff)){
             $('#invoice-item-' + invoice_item_id).text(quantity);            
           const price = $('#invoice-item-price-' + invoice_item_id).data('price');
           $('#invoice-item-price-' + invoice_item_id).text((parseFloat(price) * parseFloat(quantity)).toFixed(2));
+            const row = document.querySelector('#invoice-item-' + invoice_item_id)?.closest('tr[data-vid]');
+            if (row) {
+              row.dataset.qty = quantity;
+              updateCustomerTotals(row.closest('.customer-item'));
+            }
             var myModal = bootstrap.Modal.getInstance(document.getElementById('modal-modify-quantity'));
 
             // Then call the hide() method
@@ -647,6 +702,11 @@ if(isset($post->assign) && nn($post->delivery_staff)){
             if (response != "")
               $('.invoice-item-price-' + invoice_item_id).text(price);
               $('#invoice-item-price-' + invoice_item_id).text(response);
+            const row = document.querySelector('#invoice-item-price-' + invoice_item_id)?.closest('tr[data-vid]');
+            if (row) {
+              row.dataset.unitPrice = price;
+              updateCustomerTotals(row.closest('.customer-item'));
+            }
             var myModal = bootstrap.Modal.getInstance(document.getElementById('modal-modify-price'));
 
             // Then call the hide() method
@@ -654,7 +714,31 @@ if(isset($post->assign) && nn($post->delivery_staff)){
           })
           .fail(() => {});
       });
-      $("input[type=checkbox]").change(function() {
+      function updateCustomerTotals(customerItem) {
+        if (!customerItem) return;
+        const rows = customerItem.querySelectorAll('tbody[id^="cust-body-"] tr[data-vid]');
+        const totalPriceCell = customerItem.querySelector('.customer-total-price');
+        const totalQtyCell = customerItem.querySelector('.customer-total-qty');
+        if (!totalPriceCell || !totalQtyCell) return;
+
+        let totalPrice = 0;
+        let totalQty = 0;
+        rows.forEach(function(row) {
+          const qty = parseFloat(row.dataset.qty || '0') || 0;
+          const unitPrice = parseFloat(row.dataset.unitPrice || '0') || 0;
+          totalQty += qty;
+          totalPrice += qty * unitPrice;
+        });
+        totalPriceCell.textContent = totalPrice.toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        });
+        totalQtyCell.textContent = totalQty.toLocaleString(undefined, {
+          maximumFractionDigits: 2
+        });
+      }
+
+      $("input[type=checkbox]:not(#select-all-customers)").change(function() {
         let selectedCustomers = $('.checkbox-area:checked').map(function() {
           return $(this).data('id');
         }).get().join(',');
@@ -681,6 +765,7 @@ if(isset($post->assign) && nn($post->delivery_staff)){
           })
           .done((response) => {
             $('.orders').html(response);
+            syncSelectAllCustomersCheckbox();
             syncDeliveryStaffToForm();
             updateActionBar();
           })
@@ -714,6 +799,7 @@ if(isset($post->assign) && nn($post->delivery_staff)){
           })
           .done((response) => {
             $('.orders').html(response);
+            syncSelectAllCustomersCheckbox();
             syncDeliveryStaffToForm();
             updateActionBar();
           })
@@ -789,6 +875,7 @@ if(isset($post->assign) && nn($post->delivery_staff)){
             })
             .done((response) => {
               $('.orders').html(response);
+              syncSelectAllCustomersCheckbox();
               syncDeliveryStaffToForm();
               updateActionBar();
             })

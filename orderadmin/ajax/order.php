@@ -136,16 +136,6 @@ $customers = select($query);
     vertical-align: middle;
   }
 
-  .customer-item td:nth-child(1) {
-    /* white-space: nowrap;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px; */
-  }
-
   .customer-item td:nth-child(1) div {
     display: flex;
     flex-direction: row;
@@ -347,6 +337,8 @@ $customers = select($query);
 
       $ci = 1;
       $ic = 0;
+      $totalQty = 0;
+      $totalPrice = 0;
       // vd($items);
       while ($i = mysqli_fetch_object($items)) {
         $i->quantity = $i->quantity - $i->delivered;
@@ -386,14 +378,23 @@ $collected = $i->quantity;
         print "</td><td class='text-center '>
         <a data-id='$i->iid' id='invoice-item-$i->iid' href='#' data-bs-toggle='modal' onClick='setItemId($i->iid)' data-bs-target='#modal-modify-quantity'>$i->quantity</a>
         </td>";
+        $totalQty += (float) $i->quantity;
+        $totalPrice += (float) $i->price * (float) $i->quantity;
         print "</tr>";
         $ic++;
 
         $ci++;
       }
       if ($printedCon) {
-        print "</tbody>
-					</table>
+        print "</tbody>";
+        if ($ic > 1) {
+          print "<tfoot><tr>
+            <th colspan='2' class='text-end'>Total</th>
+            <th class='text-end customer-total-price'>" . nf($totalPrice) . "</th>
+            <th class='text-center customer-total-qty'>" . nf($totalQty) . "</th>
+          </tr></tfoot>";
+        }
+        print "</table>
 				</div>";
       }
       if ($ic == 0) print '<script>$(".customer-' . $customer->id . '").hide();</script>';
@@ -664,4 +665,3 @@ if (!$printedCon) continue;
   })();
 </script>
 </form>
-
