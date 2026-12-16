@@ -131,7 +131,8 @@ if(isset($post->save_delivery_date)){
 }
 
 // Get transactions
-$limit = isset($get->show) ? "" : " limit 10";
+    $showAllTransactions = isset($get->show) && $get->show == "all";
+    $limit = $showAllTransactions ? "" : " limit 10";
 $opening = 0;
 
     $trans = select("SELECT * FROM (SELECT * FROM (
@@ -169,15 +170,18 @@ $users = userList();
 <!-- Action Buttons -->
 <div class="max-w-sm mx-auto -mt-4 mb-2">
     <div class="bg-white rounded-2xl shadow-sm p-4">
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-2 gap-3">
             <a href="?page=home&customer=<?php echo $get->id; ?>" class="bg-green-500 hover:bg-green-600 text-white text-center p-1 rounded-lg font-medium transition-colors">
                 <i class="fas fa-shopping-cart mr-2"></i>Order
             </a>
             <a href="?page=customer_collection&customer=<?php echo $get->id; ?>" class="bg-yellow-500 hover:bg-yellow-600 text-white text-center p-1 rounded-lg font-medium transition-colors">
                 <i class="fas fa-money-bill-wave mr-2"></i>Collection
             </a>
-            <button onclick="exportToExcel()" class="bg-blue-500 hover:bg-blue-600 text-white text-center py-1 rounded-lg text-sm transition-colors">
-                <i class="fas fa-file-excel mr-1"></i>Export
+            <button type="button" onclick="exportSalesWithOutstanding()" class="bg-blue-500 hover:bg-blue-600 text-white text-center px-2 py-2 rounded-lg text-xs leading-tight transition-colors">
+                <i class="fas fa-file-invoice-dollar mr-1"></i>Sales with Outstanding
+            </button>
+            <button type="button" onclick="exportSalesInvoice()" class="bg-indigo-500 hover:bg-indigo-600 text-white text-center px-2 py-2 rounded-lg text-xs leading-tight transition-colors">
+                <i class="fas fa-file-invoice mr-1"></i>Sales Invoice
             </button>
         </div>
         <!-- <div class="grid grid-cols-2 gap-3 bg-gray-100 p-2 rounded-lg p-2 mt-2">
@@ -276,13 +280,14 @@ $users = userList();
                             }
                             $row .= "</td>";
                             $row .= "<td class='px-2 py-1 text-center'>".$users[$item->created_by]."</td>";
+                            $rowAmount = (float) $item->amount;
+                            $balance += $rowAmount;
                             $row .= "<td class='px-2 py-1 text-center'>";
-                            $row .= "<input type='radio' id='item_$item->id' value='$item->id' class='form-radio'>";
+                            $row .= "<input type='radio' id='item_$item->id' value='$item->id' class='form-radio download-selection' data-export-type='invoice' data-balance='$balance' data-debit='$rowAmount' data-credit='0'>";
                             $row .= "</td>";
                             $row .= "<td class='px-2 py-1 text-right'>".nf($item->amount)."</td>";
                             $row .= "<td class='px-2 py-1'></td>";
-                            $totalDebit += $item->amount;
-                            $balance += $item->amount;
+                            $totalDebit += $rowAmount;
                         } else {
                             if(strrpos($item->particulars, 'bank account') !== FALSE){
                                 $row .= "<td class='px-2 py-1'>".df($item->date)." $item->particulars</td>";
@@ -299,11 +304,12 @@ $users = userList();
                             }
                             $row .= "<td class='px-2 py-1'></td>";
                             $row .= "<td class='px-2 py-1'></td>";
-                            $row .= "<td class='px-2 py-1'></td>";
+                            $rowAmount = (float) $item->amount;
+                            $balance -= $rowAmount;
+                            $row .= "<td class='px-2 py-1 text-center'><input class='payment-selection download-selection' data-export-type='payment' data-balance='$balance' data-debit='0' data-credit='$rowAmount' type='checkbox' value='$item->id' aria-label='Select payment $item->id'></td>";
                             $row .= "<td class='px-2 py-1'></td>";
                             $row .= "<td class='px-2 py-1 text-right'>".nf($item->amount)."</td>";
-                            $totalCredit += $item->amount;
-                            $balance -= $item->amount;
+                            $totalCredit += $rowAmount;
                         }
                         
                         $row .= "<td class='px-2 py-1 text-right font-medium'>".nf($balance)."</td>";
@@ -405,11 +411,45 @@ function addRemarks(){
     });
 }
 
-function redirectWithSelected() {
-    const selectedRadios = document.querySelectorAll('input[type="radio"]:checked');
-    const ids = Array.from(selectedRadios).map(r => r.value).join(',');
-    const newPage = "http://18.138.68.206/store/app/pages/view/exportables/invoice.php?id=" + ids;
-    window.open(newPage, '_blank');
+function openSalesExport(includePayments, includeOutstanding) {
+    const selected = Array.from(document.querySelectorAll('.download-selection:checked'));
+    const invoiceIds = Array.from(new Set(selected
+        .filter(input => input.dataset.exportType === 'invoice')
+        .map(input => input.value)));
+    const paymentIds = includePayments
+        ? selected.filter(input => input.dataset.exportType === 'payment').map(input => input.value)
+        : [];
+    if (invoiceIds.length === 0 && paymentIds.length === 0) {
+        alert(includePayments
+            ? 'Please select at least one invoice or payment.'
+            : 'Please select at least one invoice.');
+        return;
+    }
+
+    const params = new URLSearchParams();
+    if (invoiceIds.length) params.set('id', invoiceIds.join(','));
+    if (paymentIds.length) params.set('payment_ids', paymentIds.join(','));
+    params.set('customer_id', '<?php echo (int) $obj->id; ?>');
+    if (includeOutstanding) {
+        const firstSelected = selected[0];
+        const rowBalance = parseFloat(firstSelected.dataset.balance || '0');
+        const rowDebit = parseFloat(firstSelected.dataset.debit || '0');
+        const rowCredit = parseFloat(firstSelected.dataset.credit || '0');
+        params.set('opening_balance', (rowBalance - rowDebit + rowCredit).toFixed(2));
+    } else {
+        params.set('sales_invoice', '1');
+    }
+
+    const exportUrl = '<?php echo ROOT; ?>/app/pages/view/exportables/invoice.php?' + params.toString();
+    window.open(exportUrl, '_blank');
+}
+
+function exportSalesWithOutstanding() {
+    openSalesExport(true, true);
+}
+
+function exportSalesInvoice() {
+    openSalesExport(false, false);
 }
 
 function redirectWithSelected2() {

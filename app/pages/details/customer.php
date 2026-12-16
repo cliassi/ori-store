@@ -351,7 +351,6 @@ $counter = $trans->num_rows;
 $users = userList();
 $lastDate = '';
 $class = 'odd';
-$firstRowOpeningBalance = null;
 while ($item = mysqli_fetch_object($trans)) {
   if ($lastDate == '')
     $lastDate = $item->sort_date;
@@ -483,27 +482,22 @@ while ($item = mysqli_fetch_object($trans)) {
 
 
   if ($item->src == 'invoice') {
-    print "<td class='text-center'><input class='form-check-input download-selection' type='radio' data-export-type='invoice' id='itme_$item->id' value='$item->id'></td>";
-    print "<td class='text-right'>" . nf($item->amount) . "</td>";
-    print "<td></td>";
     sum('balance', $item->amount);
     sum('debit', $item->amount);
+    $runningBalance = sum('balance');
+    $rowAmount = (float) $item->amount;
+    print "<td class='text-center'><input class='form-check-input download-selection' type='radio' data-export-type='invoice' data-balance='$runningBalance' data-debit='$rowAmount' data-credit='0' id='itme_$item->id' value='$item->id'></td>";
+    print "<td class='text-right'>" . nf($item->amount) . "</td>";
+    print "<td></td>";
   } else {
     //print "<td class='text-center'>" . ($users[$item->created_by]) . "</td>";
-    print "<td class='text-center'><input class='form-check-input download-selection' type='checkbox' data-export-type='payment' id='payment_$item->id' value='$item->id'></td>";
-    print "<td></td>"; // Debit empty
-    print "<td class='text-right'>" . nf($item->amount) . "</td>"; // Credit
     sum('balance', 0 - $item->amount);
     sum('credit', $item->amount);
-  }
-  $runningBalance = sum('balance');
-  $isFirstDisplayedRow = isset($get->show) && $get->show == "all"
-    ? $i === 1
-    : $i === max(1, $counter - 9);
-  if ($firstRowOpeningBalance === null && $isFirstDisplayedRow) {
-    $firstRowDebit = $item->src == 'invoice' ? (float) $item->amount : 0;
-    $firstRowCredit = $item->src == 'collection' ? (float) $item->amount : 0;
-    $firstRowOpeningBalance = $runningBalance - $firstRowDebit + $firstRowCredit;
+    $runningBalance = sum('balance');
+    $rowAmount = (float) $item->amount;
+    print "<td class='text-center'><input class='form-check-input download-selection' type='checkbox' data-export-type='payment' data-balance='$runningBalance' data-debit='0' data-credit='$rowAmount' id='payment_$item->id' value='$item->id'></td>";
+    print "<td></td>"; // Debit empty
+    print "<td class='text-right'>" . nf($item->amount) . "</td>"; // Credit
   }
   print "<td class='text-right'>" . nf($runningBalance) . "</td>";
   print "<td nowrap class='text-center'>";
@@ -768,7 +762,11 @@ while ($remark = mysqli_fetch_object($remarks)) {
     if (paymentIds.length) params.set('payment_ids', paymentIds.join(','));
     params.set('customer_id', "<?php echo (int) $obj->id; ?>");
     if (includeOutstanding) {
-      params.set('opening_balance', "<?php echo number_format((float) $firstRowOpeningBalance, 2, '.', ''); ?>");
+      const firstSelected = selected[0];
+      const rowBalance = parseFloat(firstSelected.dataset.balance || '0');
+      const rowDebit = parseFloat(firstSelected.dataset.debit || '0');
+      const rowCredit = parseFloat(firstSelected.dataset.credit || '0');
+      params.set('opening_balance', (rowBalance - rowDebit + rowCredit).toFixed(2));
     } else {
       params.set('sales_invoice', '1');
     }
