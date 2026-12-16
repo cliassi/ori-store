@@ -752,9 +752,9 @@ while ($remark = mysqli_fetch_object($remarks)) {
     const paymentIds = includePayments
       ? selected.filter(input => input.dataset.exportType === 'payment').map(input => input.value)
       : [];
-    const transactionOrder = selected
+    const transactionOrder = Array.from(new Set(selected
       .filter(input => input.dataset.exportType === 'invoice' || (includePayments && input.dataset.exportType === 'payment'))
-      .map(input => input.dataset.exportType + ':' + input.value);
+      .map(input => input.dataset.exportType + ':' + input.value)));
     if (invoiceIds.length === 0 && paymentIds.length === 0) {
       alert(includePayments
         ? "Please select at least one invoice or payment."
