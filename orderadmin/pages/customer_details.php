@@ -241,10 +241,7 @@ $users = userList();
                         <th class="px-2 py-2 text-left">DD</th>
                         <th class="px-2 py-2 text-left">Invoice By</th>
                         <th class="px-2 py-2 text-center">
-                            <label class="inline-flex items-center gap-1" title="Select all visible transactions">
-                                <input type="checkbox" id="select-all-transactions" aria-label="Select all visible transactions">
-                                <span>All</span>
-                            </label>
+                            <input type="checkbox" id="select-all-transactions" class="form-check-input" aria-label="Select all visible transactions" title="Select all visible transactions">
                         </th>
                         <th class="px-2 py-2 text-right">Debit</th>
                         <th class="px-2 py-2 text-right">Credit</th>
@@ -340,7 +337,7 @@ $users = userList();
                             $rowAmount = (float) $item->amount;
                             $rowPreviousDue = $balance;
                             $balance -= $rowAmount;
-                            $row .= "<td class='px-2 py-1 text-center'><input class='payment-selection download-selection' data-export-type='payment' data-previous-due='$rowPreviousDue' type='checkbox' value='$item->id' aria-label='Select payment $item->id'></td>";
+                            $row .= "<td class='px-2 py-1 text-center'><input class='form-check-input payment-selection download-selection' data-export-type='payment' data-previous-due='$rowPreviousDue' type='checkbox' value='$item->id' aria-label='Select payment $item->id'></td>";
                             $row .= "<td class='px-2 py-1'></td>";
                             $row .= "<td class='px-2 py-1 text-right'>".nf($item->amount)."</td>";
                             $totalCredit += $rowAmount;

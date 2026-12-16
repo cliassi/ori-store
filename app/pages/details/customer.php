@@ -315,8 +315,8 @@ print "<th width='20px'>No. </th>
         <th width='50px'></th>
         <th width='50px'>Invoice By</th>
         <th width='50px'>Approve?</th>
-        <th width='20px'>
-          <input type='checkbox' id='select-all-statement-items' aria-label='Select all visible statement rows' title='Select all visible statement rows'>
+        <th width='20px' class='text-center'>
+          <input class='form-check-input' type='checkbox' id='select-all-statement-items' aria-label='Select all visible statement rows' title='Select all visible statement rows'>
         </th>
         <th width='30px'>Debit </th>
         <th width='30px'>Credit  </th>
