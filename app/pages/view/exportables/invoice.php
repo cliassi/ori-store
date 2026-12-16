@@ -22,8 +22,8 @@ function parseInvoiceExportIds($value)
     return array_values(array_unique($ids));
 }
 
-$invoiceIds = parseInvoiceExportIds($_GET['id'] ?? '');
-$paymentIds = parseInvoiceExportIds($_GET['payment_ids'] ?? '');
+$invoiceIds = parseInvoiceExportIds(isset($_GET['id']) ? $_GET['id'] : '');
+$paymentIds = parseInvoiceExportIds(isset($_GET['payment_ids']) ? $_GET['payment_ids'] : '');
 $customerId = isset($_GET['customer_id']) ? (int) $_GET['customer_id'] : 0;
 if (!$customerId && $invoiceIds) {
     $customerId = (int) R::load('invoice', $invoiceIds[0])->customer_id;
