@@ -39,11 +39,13 @@ if (!$customerId && $paymentIds) {
 if ($customerId > 0) {
     if ($invoiceIds) {
         $validInvoices = R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId]);
-        $invoiceIds = array_map('intval', array_keys($validInvoices));
+        $validInvoiceIds = array_map('intval', array_keys($validInvoices));
+        $invoiceIds = array_values(array_intersect($invoiceIds, $validInvoiceIds));
     }
     if ($paymentIds) {
         $validPayments = R::find('collection', 'customer_id=? AND id IN (' . implode(',', $paymentIds) . ')', [$customerId]);
-        $paymentIds = array_map('intval', array_keys($validPayments));
+        $validPaymentIds = array_map('intval', array_keys($validPayments));
+        $paymentIds = array_values(array_intersect($paymentIds, $validPaymentIds));
     }
 }
 if ($customerId <= 0 || (!$invoiceIds && !$paymentIds)) {
@@ -58,6 +60,10 @@ if ($showOutstandingBalance) {
         ? (float) $_GET['opening_balance']
         : \customerLedgerBalance($customerId);
 }
+$documentLabel = $isSalesInvoice ? 'Invoice No:' : 'Document No:';
+$documentNo = $invoiceIds
+    ? 'INV' . zerofill($invoiceIds[0], 5) . '-D'
+    : 'OR' . zerofill($paymentIds[0], 5);
 $invoiceIdString = implode(',', $invoiceIds);
 $ref = $invoiceIds
     ? "".date("y", time()).zerofill(substr($invoiceIdString, 5, 4), 5)
@@ -86,7 +92,7 @@ class PDF extends FPDF
         global $base;
         global $font1;
         global $font2;
-        global $ref;
+        global $ref, $documentLabel, $documentNo;
         global $object;
         global $company;
         global $customer;
@@ -118,8 +124,8 @@ class PDF extends FPDF
         $this->Ln(35);
         $this->SetFont($font2, '', 14);
         // $this->Cell(80, 6, $title, 0, 0);
-        $this->Cell(48, 6, "Receipt No: $ref", 'B');
-        $this->Cell(100, 6, '');
+        $this->Cell(95, 6, $documentLabel . ' ' . $documentNo, 'B');
+        $this->Cell(53, 6, '');
         $this->Cell(43, 6, 'Date : '.df($documentDate), 'B', 0, 'R');
 
         // $this->Ln(5);
