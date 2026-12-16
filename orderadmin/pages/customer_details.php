@@ -240,7 +240,12 @@ $users = userList();
                         <th class="px-2 py-2 text-left">Delivery</th>
                         <th class="px-2 py-2 text-left">DD</th>
                         <th class="px-2 py-2 text-left">Invoice By</th>
-                        <th class="px-2 py-2 text-center">Select</th>
+                        <th class="px-2 py-2 text-center">
+                            <label class="inline-flex items-center gap-1" title="Select all visible transactions">
+                                <input type="checkbox" id="select-all-transactions" aria-label="Select all visible transactions">
+                                <span>All</span>
+                            </label>
+                        </th>
                         <th class="px-2 py-2 text-right">Debit</th>
                         <th class="px-2 py-2 text-right">Credit</th>
                         <th class="px-2 py-2 text-right">Balance</th>
@@ -426,6 +431,28 @@ document.addEventListener('DOMContentLoaded', function() {
     const dueAmount = document.getElementById('due').textContent;
     document.getElementById('last_balance').textContent = dueAmount;
 });
+
+const selectAllTransactions = document.getElementById('select-all-transactions');
+const getVisibleSelections = () => Array.from(document.querySelectorAll('.download-selection'))
+    .filter(input => !input.closest('tr').classList.contains('hidden'));
+
+if (selectAllTransactions) {
+    selectAllTransactions.addEventListener('change', function() {
+        getVisibleSelections().forEach(input => {
+            input.checked = this.checked;
+        });
+        this.indeterminate = false;
+    });
+
+    document.querySelectorAll('.download-selection').forEach(input => {
+        input.addEventListener('change', function() {
+            const visibleSelections = getVisibleSelections();
+            const selectedCount = visibleSelections.filter(item => item.checked).length;
+            selectAllTransactions.checked = visibleSelections.length > 0 && selectedCount === visibleSelections.length;
+            selectAllTransactions.indeterminate = selectedCount > 0 && selectedCount < visibleSelections.length;
+        });
+    });
+}
 
 function addRemarks(){
     Swal.fire({
