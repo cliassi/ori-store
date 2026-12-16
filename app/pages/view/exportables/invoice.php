@@ -531,6 +531,7 @@ $imageUrl = rtrim(dirname($scriptPath), '/') . '/docs/' . rawurlencode($ref) . '
 $imageUrlHtml = htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8');
   $imageUrlJson = json_encode($imageUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
   $fileName = $ref . '.jpg';
+  $fileNameHtml = htmlspecialchars($fileName, ENT_QUOTES, 'UTF-8');
   $fileNameJson = json_encode($fileName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 header('Content-Type: text/html; charset=utf-8');
 echo <<<HTML
@@ -557,38 +558,18 @@ echo <<<HTML
   <div class="share-toolbar">
     <span id="share-status" role="status" aria-live="polite"></span>
     <button id="share-image" type="button">Share image</button>
-    <button id="download-image" type="button">Download image</button>
+    <a id="download-image" href="$imageUrlHtml" download="$fileNameHtml" target="_blank" rel="noopener">Download image</a>
   </div>
   <main><img id="invoice-image" src="$imageUrlHtml" alt="Invoice"></main>
   <script>
     const imageUrl = $imageUrlJson;
     const fileName = $fileNameJson;
     const shareButton = document.getElementById('share-image');
-    const downloadButton = document.getElementById('download-image');
     const status = document.getElementById('share-status');
     const isMobile = window.matchMedia('(max-width: 768px)').matches
       || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
       || navigator.maxTouchPoints > 1;
     let imageFile = null;
-
-    function downloadImageFile() {
-      if (!imageFile) {
-        status.textContent = 'The image is still preparing. Try again in a moment.';
-        return false;
-      }
-      const objectUrl = URL.createObjectURL(imageFile);
-      const temporaryLink = document.createElement('a');
-      temporaryLink.href = objectUrl;
-      temporaryLink.download = fileName;
-      temporaryLink.target = '_blank';
-      temporaryLink.rel = 'noopener';
-      temporaryLink.style.display = 'none';
-      document.body.appendChild(temporaryLink);
-      temporaryLink.click();
-      temporaryLink.remove();
-      window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
-      return true;
-    }
 
     if (!isMobile) {
       window.location.replace(imageUrl);
@@ -615,10 +596,6 @@ echo <<<HTML
           status.textContent = 'Image sharing is unavailable. Use Download instead.';
         });
 
-      downloadButton.addEventListener('click', function () {
-        if (downloadImageFile()) status.textContent = 'Image download started.';
-      });
-
       shareButton.addEventListener('click', async function () {
         let canShareFile = false;
         try {
@@ -634,17 +611,14 @@ echo <<<HTML
         }
 
         if (!canShareFile) {
-          const downloaded = downloadImageFile();
-          if (downloaded) {
-            status.textContent = window.isSecureContext
-              ? 'Direct file sharing is not supported here. The image was downloaded.'
-              : 'Direct sharing requires HTTPS. The image was downloaded for sharing from your files app.';
-          }
+          status.textContent = window.isSecureContext
+            ? 'Direct file sharing is not supported here. Use Download image instead.'
+            : 'Direct sharing requires HTTPS. Use Download image to share it from your files app.';
           return;
         }
 
         try {
-          await navigator.share({ files: [imageFile], title: 'Invoice' });
+          await navigator.share({ files: [imageFile] });
         } catch (error) {
           if (error.name !== 'AbortError') {
             status.textContent = 'The image could not be shared.';
