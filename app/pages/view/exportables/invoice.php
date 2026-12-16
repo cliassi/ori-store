@@ -188,8 +188,8 @@ class PDF extends FPDF
 
 
 
-        $cw = [15, 87, 40, 26, 22]; //190
-        $headers = ['No.', 'Item Description', 'Price', 'Qty', 'TOTAL Rm'];
+        $cw = [12, 78, 28, 20, 27, 25]; //190
+        $headers = ['No.', 'Item Description', 'Price', 'Qty', 'TOTAL RM', 'BALANCE RM'];
 
     //     $this->SetFont('','B', 9); $this->SetFillColor(235);
 
@@ -212,15 +212,16 @@ class PDF extends FPDF
 
         $total_days = $total_salary = $total_hours = 0;
         $this->SetFont('','', 9);
+        $runningBalance = $showOutstandingBalance ? (float) $outstandingBalance : 0;
 
         if ($showOutstandingBalance) {
             $this->SetFont('','B', 9);
             $this->Ln(5);
             $cell = 0;
             $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
-            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, 'OUTSTANDING BALANCE', 1, 0, 'R');
-            $cell += 3;
-            $this->Cell($cw[$cell++], 5, nfz($outstandingBalance), 1, 0, 'R');
+            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 5, 'OUTSTANDING', 1, 0, 'L');
+            $cell += 4;
+            $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
             $this->SetFont('','', 9);
         }
 
@@ -252,12 +253,15 @@ class PDF extends FPDF
                     $variance = R::load('product_variance', (int) $item->product_variance_id);
                     $description = trim((string) $variance->particulars);
                 }
+                $lineTotal = (float) $item->price * (float) $item->quantity;
+                $runningBalance += $lineTotal;
                 $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
                 $this->Cell($cw[$cell++], 5, $description, 1, 0);
                 $this->Cell($cw[$cell++], 5, nf($item->price), 1, 0, 'C');
                 $this->Cell($cw[$cell++], 5, $item->quantity, 1, 0, 'C');
-                $this->Cell($cw[$cell++], 5, nf($item->price * $item->quantity), 1, 0, 'R');
-                $total += $item->price * $item->quantity;
+                $this->Cell($cw[$cell++], 5, nf($lineTotal), 1, 0, 'R');
+                $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
+                $total += $lineTotal;
             }
         }
 
@@ -267,6 +271,7 @@ class PDF extends FPDF
         foreach ($paymentIds as $paymentId) {
             if (!isset($payments[$paymentId])) continue;
             $payment = $payments[$paymentId];
+            $paymentAmount = (float) $payment->amount;
             $paymentDate = nn($payment->payment_date) ? $payment->payment_date : $payment->date;
             $descriptionParts = ['Payment'];
             if (nn($paymentDate)) $descriptionParts[] = df($paymentDate);
@@ -279,18 +284,20 @@ class PDF extends FPDF
             $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
             $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, $paymentDescription, 1, 0);
             $cell += 3;
-            $this->Cell($cw[$cell++], 5, '-' . nf($payment->amount), 1, 0, 'R');
-            $total -= (float) $payment->amount;
+            $this->Cell($cw[$cell++], 5, nf(0 - $paymentAmount), 1, 0, 'R');
+            $runningBalance -= $paymentAmount;
+            $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
+            $total -= $paymentAmount;
         }
 
         $this->SetFont('','B', 9);
         $this->Ln(5);
         $cell = 0;
         $this->Cell($cw[$cell++], 6, '', 1, 0);
-        $this->Cell($cw[$cell++], 6,  '' , 1, 0, 'R');
-        $this->Cell($cw[$cell++], 6, "", 1, 0, 'C');
-        $this->Cell($cw[$cell++], 6, $paymentIds ? 'BALANCE RM' : 'TOTAL RM', 1, 0, 'R');
+        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 6, 'NET TOTAL', 1, 0, 'R');
+        $cell += 3;
         $this->Cell($cw[$cell++], 6, nf($total), 1, 0, 'R');
+        $this->Cell($cw[$cell++], 6, nfz($runningBalance), 1, 0, 'R');
 
         
 
