@@ -2,6 +2,7 @@
 require_once("../../../../env.php");
 require_once("../../../../core/config.php");
 require_once("../../../../core/f.inc.php");
+require_once __DIR__ . '/../../../../core/customer_balance.php';
 require "../../../../../framework/core/vendor/fpdf/fpdf.php";
 date_default_timezone_set('Asia/Kuala_Lumpur');
 $user = R::load("sys_user", 1);
@@ -46,6 +47,7 @@ if ($customerId <= 0 || (!$invoiceIds && !$paymentIds)) {
     exit('Select at least one invoice or payment for a valid customer.');
 }
 
+$outstandingBalance = \customerLedgerBalance($customerId);
 $invoiceIdString = implode(',', $invoiceIds);
 $ref = $invoiceIds
     ? "".date("y", time()).zerofill(substr($invoiceIdString, 5, 4), 5)
@@ -139,7 +141,7 @@ class PDF extends FPDF
     function FancyTable()
     {
         
-        global $invoiceIds, $paymentIds, $customerId;
+        global $invoiceIds, $paymentIds, $customerId, $outstandingBalance;
         global $ref;
         $lineHeight = 89;
         $fillAlpha = .3;
@@ -201,6 +203,14 @@ class PDF extends FPDF
         $total_days = $total_salary = $total_hours = 0;
         $this->SetFont('','', 9);
 
+        $this->SetFont('','B', 9);
+        $this->Ln(5);
+        $cell = 0;
+        $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
+        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, 'OUTSTANDING BALANCE', 1, 0, 'R');
+        $cell += 3;
+        $this->Cell($cw[$cell++], 5, nfz($outstandingBalance), 1, 0, 'R');
+        $this->SetFont('','', 9);
 
         $invoices = $invoiceIds
             ? R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId])
@@ -255,9 +265,8 @@ class PDF extends FPDF
             $this->Ln(5);
             $cell = 0;
             $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
-            $this->Cell($cw[$cell++], 5, $paymentDescription, 1, 0);
-            $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
-            $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
+            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, $paymentDescription, 1, 0);
+            $cell += 3;
             $this->Cell($cw[$cell++], 5, '-' . nf($payment->amount), 1, 0, 'R');
             $total -= (float) $payment->amount;
         }
