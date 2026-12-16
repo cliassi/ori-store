@@ -473,14 +473,14 @@ while ($item = mysqli_fetch_object($trans)) {
 
 
   if ($item->src == 'invoice') {
-    print "<td class='text-center'><input class='form-check-input' type='radio' id='itme_$item->id' value='$item->id'></td>";
+    print "<td class='text-center'><input class='form-check-input download-selection' type='radio' data-export-type='invoice' id='itme_$item->id' value='$item->id'></td>";
     print "<td class='text-right'>" . nf($item->amount) . "</td>";
     print "<td></td>";
     sum('balance', $item->amount);
     sum('debit', $item->amount);
   } else {
     //print "<td class='text-center'>" . ($users[$item->created_by]) . "</td>";
-    print "<td></td>"; // no radio for collections
+    print "<td class='text-center'><input class='form-check-input download-selection' type='checkbox' data-export-type='payment' id='payment_$item->id' value='$item->id'></td>";
     print "<td></td>"; // Debit empty
     print "<td class='text-right'>" . nf($item->amount) . "</td>"; // Credit
     sum('balance', 0 - $item->amount);
@@ -730,15 +730,23 @@ while ($remark = mysqli_fetch_object($remarks)) {
   }
 
   function redirectWithSelected() {
-    // Select all checked radio buttons
-    const selectedRadios = document.querySelectorAll('input[type="radio"]:checked');
+    const selected = Array.from(document.querySelectorAll('.download-selection:checked'));
+    const invoiceIds = selected
+      .filter(input => input.dataset.exportType === 'invoice')
+      .map(input => input.value);
+    const paymentIds = selected
+      .filter(input => input.dataset.exportType === 'payment')
+      .map(input => input.value);
+    if (invoiceIds.length === 0 && paymentIds.length === 0) {
+      alert("Please select at least one invoice or payment.");
+      return;
+    }
 
-    // Extract their values and join with commas
-    const ids = Array.from(selectedRadios).map(r => r.value).join(',');
-
-    // Build the new URL
-    const newPage = "http://43.216.235.55/store/app/pages/view/exportables/invoice.php?id=" + ids;
-
+    const params = new URLSearchParams();
+    if (invoiceIds.length) params.set('id', invoiceIds.join(','));
+    if (paymentIds.length) params.set('payment_ids', paymentIds.join(','));
+    params.set('customer_id', "<?php echo (int) $obj->id; ?>");
+    const newPage = "http://43.216.235.55/store/app/pages/view/exportables/invoice.php?" + params.toString();
 
     window.open(newPage, '_blank');
   }

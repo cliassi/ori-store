@@ -5,10 +5,59 @@ require_once("../../../../core/f.inc.php");
 require "../../../../../framework/core/vendor/fpdf/fpdf.php";
 date_default_timezone_set('Asia/Kuala_Lumpur');
 $user = R::load("sys_user", 1);
-$id = $_GET['id'];
-$parts = explode(",", $id);
-vd($parts);
-$ref = "".date("y", time()).zerofill(substr($id,5,4),5);
+
+function parseInvoiceExportIds($value)
+{
+    if (!is_scalar($value)) {
+        return [];
+    }
+
+    $ids = [];
+    foreach (explode(',', (string) $value) as $part) {
+        $part = trim($part);
+        if (ctype_digit($part) && (int) $part > 0) {
+            $ids[] = (int) $part;
+        }
+    }
+    return array_values(array_unique($ids));
+}
+
+$invoiceIds = parseInvoiceExportIds($_GET['id'] ?? '');
+$paymentIds = parseInvoiceExportIds($_GET['payment_ids'] ?? '');
+$customerId = isset($_GET['customer_id']) ? (int) $_GET['customer_id'] : 0;
+if (!$customerId && $invoiceIds) {
+    $customerId = (int) R::load('invoice', $invoiceIds[0])->customer_id;
+}
+if (!$customerId && $paymentIds) {
+    $customerId = (int) R::load('collection', $paymentIds[0])->customer_id;
+}
+if ($customerId > 0) {
+    if ($invoiceIds) {
+        $validInvoices = R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId]);
+        $invoiceIds = array_map('intval', array_keys($validInvoices));
+    }
+    if ($paymentIds) {
+        $validPayments = R::find('collection', 'customer_id=? AND id IN (' . implode(',', $paymentIds) . ')', [$customerId]);
+        $paymentIds = array_map('intval', array_keys($validPayments));
+    }
+}
+if ($customerId <= 0 || (!$invoiceIds && !$paymentIds)) {
+    http_response_code(400);
+    exit('Select at least one invoice or payment for a valid customer.');
+}
+
+$invoiceIdString = implode(',', $invoiceIds);
+$ref = $invoiceIds
+    ? "".date("y", time()).zerofill(substr($invoiceIdString, 5, 4), 5)
+    : "".date("y", time()).zerofill($paymentIds[0], 5);
+$documentDate = '';
+if ($invoiceIds) {
+    $firstInvoice = R::load('invoice', $invoiceIds[0]);
+    $documentDate = $firstInvoice->invoice_date;
+} elseif ($paymentIds) {
+    $firstPayment = R::load('collection', $paymentIds[0]);
+    $documentDate = nn($firstPayment->payment_date) ? $firstPayment->payment_date : $firstPayment->date;
+}
 $users = userList();
 $total = 0;
 $font1 = 'Anton';
@@ -52,18 +101,14 @@ class PDF extends FPDF
         // $this->Ln(3);
         // $this->Cell(0, 0, $company->address2, 0, 0, 'C');
 
-        global $id;
-        $ids = $id;
-        $ids = explode(",", $ids);
-
-        $invoice = R::load("invoice", $ids[0]);
+        global $documentDate;
 
         $this->Ln(35);
         $this->SetFont($font2, '', 14);
         // $this->Cell(80, 6, $title, 0, 0);
         $this->Cell(48, 6, "Receipt No: $ref", 'B');
         $this->Cell(100, 6, '');
-        $this->Cell(43, 6, 'Date : '.df($invoice->invoice_date), 'B', 0, 'R');
+        $this->Cell(43, 6, 'Date : '.df($documentDate), 'B', 0, 'R');
 
         // $this->Ln(5);
         // $this->Cell(0, 0, $customer->name);
@@ -94,16 +139,12 @@ class PDF extends FPDF
     function FancyTable()
     {
         
-        global $id;
-        $ids = $id;
-        $id = explode(",", $id);
+        global $invoiceIds, $paymentIds, $customerId;
         global $ref;
         $lineHeight = 89;
         $fillAlpha = .3;
 
-        $invoice = R::load("invoice", $id[0]);
-
-        $customer = R::load("customer", $invoice->customer_id);
+        $customer = R::load("customer", $customerId);
 
         $company_name = $customer->company;
         $address = $customer->address . $customer->city;
@@ -161,7 +202,9 @@ class PDF extends FPDF
         $this->SetFont('','', 9);
 
 
-        $invoices = R::find('invoice', 'id IN ('.$ids.')');
+        $invoices = $invoiceIds
+            ? R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId])
+            : [];
         $i = 1;
         $total = 0;
         foreach ($invoices as $key => $invoice) {
@@ -182,8 +225,13 @@ class PDF extends FPDF
                 $this->Ln(5);
                 $cell = 0;
                 $extra = "";
+                $description = trim((string) $item->description);
+                if ($description === '' && (int) $item->product_variance_id > 0) {
+                    $variance = R::load('product_variance', (int) $item->product_variance_id);
+                    $description = trim((string) $variance->particulars);
+                }
                 $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
-                $this->Cell($cw[$cell++], 5, $item->description, 1, 0);
+                $this->Cell($cw[$cell++], 5, $description, 1, 0);
                 $this->Cell($cw[$cell++], 5, nf($item->price), 1, 0, 'C');
                 $this->Cell($cw[$cell++], 5, $item->quantity, 1, 0, 'C');
                 $this->Cell($cw[$cell++], 5, nf($item->price * $item->quantity), 1, 0, 'R');
@@ -191,7 +239,28 @@ class PDF extends FPDF
             }
         }
 
-        
+        $payments = $paymentIds
+            ? R::find('collection', 'customer_id=? AND id IN (' . implode(',', $paymentIds) . ')', [$customerId])
+            : [];
+        foreach ($paymentIds as $paymentId) {
+            if (!isset($payments[$paymentId])) continue;
+            $payment = $payments[$paymentId];
+            $paymentDate = nn($payment->payment_date) ? $payment->payment_date : $payment->date;
+            $descriptionParts = ['Payment'];
+            if (nn($paymentDate)) $descriptionParts[] = df($paymentDate);
+            if (nn($payment->payment_method)) $descriptionParts[] = $payment->payment_method;
+            if (nn($payment->description)) $descriptionParts[] = $payment->description;
+            $paymentDescription = implode(' - ', $descriptionParts);
+
+            $this->Ln(5);
+            $cell = 0;
+            $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
+            $this->Cell($cw[$cell++], 5, $paymentDescription, 1, 0);
+            $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
+            $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
+            $this->Cell($cw[$cell++], 5, '-' . nf($payment->amount), 1, 0, 'R');
+            $total -= (float) $payment->amount;
+        }
 
         $this->SetFont('','B', 9);
         $this->Ln(5);
@@ -199,7 +268,7 @@ class PDF extends FPDF
         $this->Cell($cw[$cell++], 6, '', 1, 0);
         $this->Cell($cw[$cell++], 6,  '' , 1, 0, 'R');
         $this->Cell($cw[$cell++], 6, "", 1, 0, 'C');
-        $this->Cell($cw[$cell++], 6, 'TOTAL RM', 1, 0, 'R');
+        $this->Cell($cw[$cell++], 6, $paymentIds ? 'BALANCE RM' : 'TOTAL RM', 1, 0, 'R');
         $this->Cell($cw[$cell++], 6, nf($total), 1, 0, 'R');
 
         
