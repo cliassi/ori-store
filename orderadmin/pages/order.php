@@ -405,6 +405,7 @@ if(isset($post->assign) && nn($post->delivery_staff)){
         top: 50%;
         right: 16px;
         transform: translateY(-50%);
+        margin-right: 15px;
         cursor: pointer;
       }
     </style>
