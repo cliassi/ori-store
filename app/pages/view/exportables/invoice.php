@@ -294,9 +294,8 @@ class PDF extends FPDF
         $this->Ln(5);
         $cell = 0;
         $this->Cell($cw[$cell++], 6, '', 1, 0);
-        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 6, 'NET TOTAL', 1, 0, 'R');
-        $cell += 3;
-        $this->Cell($cw[$cell++], 6, nf($total), 1, 0, 'R');
+        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 6, 'NET TOTAL', 1, 0, 'R');
+        $cell += 4;
         $this->Cell($cw[$cell++], 6, nfz($runningBalance), 1, 0, 'R');
 
         
