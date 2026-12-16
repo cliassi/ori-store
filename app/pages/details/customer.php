@@ -497,7 +497,10 @@ while ($item = mysqli_fetch_object($trans)) {
     sum('credit', $item->amount);
   }
   $runningBalance = sum('balance');
-  if ($firstRowOpeningBalance === null) {
+  $isFirstDisplayedRow = isset($get->show) && $get->show == "all"
+    ? $i === 1
+    : $i === max(1, $counter - 9);
+  if ($firstRowOpeningBalance === null && $isFirstDisplayedRow) {
     $firstRowDebit = $item->src == 'invoice' ? (float) $item->amount : 0;
     $firstRowCredit = $item->src == 'collection' ? (float) $item->amount : 0;
     $firstRowOpeningBalance = $runningBalance - $firstRowDebit + $firstRowCredit;
