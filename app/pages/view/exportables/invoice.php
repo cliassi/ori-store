@@ -65,10 +65,9 @@ $documentPrefix = $isSalesInvoice ? 'INV' : 'DOC';
 $documentNo = $invoiceIds
     ? $documentPrefix . zerofill($invoiceIds[0], 5) . '-D'
     : 'OR' . zerofill($paymentIds[0], 5);
-$invoiceIdString = implode(',', $invoiceIds);
 $ref = $invoiceIds
-    ? "".date("y", time()).zerofill(substr($invoiceIdString, 5, 4), 5)
-    : "".date("y", time()).zerofill($paymentIds[0], 5);
+    ? implode(',', $invoiceIds)
+    : 'OR' . implode(',', $paymentIds);
 $documentDate = '';
 if ($invoiceIds) {
     $firstInvoice = R::load('invoice', $invoiceIds[0]);

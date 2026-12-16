@@ -467,7 +467,7 @@ function openSalesExport(includePayments, includeOutstanding) {
         params.set('sales_invoice', '1');
     }
 
-    const exportUrl = '<?php echo ROOT; ?>/app/pages/view/exportables/invoice.php?' + params.toString();
+    const exportUrl = 'http://43.216.235.55/store/app/pages/view/exportables/invoice.php?' + params.toString();
     window.open(exportUrl, '_blank');
 }
 
