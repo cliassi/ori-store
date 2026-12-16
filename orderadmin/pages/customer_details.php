@@ -141,6 +141,33 @@ $opening = 0;
         SELECT 'collection' src, payment_method pm, approved_by ab, id, 0 id2, '' dd, created_at sort_date, date, created_at, approved_by delivered_by, created_by, description particulars, amount FROM `collection` WHERE customer_id=$obj->id
     ) a ORDER BY date DESC, created_at DESC $limit) b ORDER BY sort_date, id");
 
+$ledgerTotals = select("SELECT
+    (SELECT COALESCE(SUM(ii.price * ii.quantity), 0)
+     FROM invoice i
+     INNER JOIN invoice_item ii ON ii.invoice_id = i.id
+     WHERE i.customer_id = $obj->id) AS debit,
+    (SELECT COALESCE(SUM(amount), 0)
+     FROM collection
+     WHERE customer_id = $obj->id) AS credit");
+$ledgerTotalsRow = $ledgerTotals ? mysqli_fetch_object($ledgerTotals) : null;
+$ledgerBalance = $ledgerTotalsRow
+    ? (float) $ledgerTotalsRow->debit - (float) $ledgerTotalsRow->credit
+    : 0;
+
+$windowDebit = 0;
+$windowCredit = 0;
+if ($trans) {
+    while ($summaryItem = mysqli_fetch_object($trans)) {
+        if ($summaryItem->src == 'invoice') {
+            $windowDebit += (float) $summaryItem->amount;
+        } else {
+            $windowCredit += (float) $summaryItem->amount;
+        }
+    }
+    mysqli_data_seek($trans, 0);
+}
+$openingBalance = $ledgerBalance - ($windowDebit - $windowCredit);
+
 $users = userList();
 ?>
 
@@ -228,7 +255,7 @@ $users = userList();
                     $class = 'odd';
                     $totalDebit = 0;
                     $totalCredit = 0;
-                    $balance = 0;
+                    $balance = $openingBalance;
                     $show = isset($get->show) ? $get->show : 10;
                     while ($item = mysqli_fetch_object($trans)) {
                         $sort_date = substr($item->sort_date, 0, 10);
@@ -281,9 +308,10 @@ $users = userList();
                             $row .= "</td>";
                             $row .= "<td class='px-2 py-1 text-center'>".$users[$item->created_by]."</td>";
                             $rowAmount = (float) $item->amount;
+                            $rowPreviousDue = $balance;
                             $balance += $rowAmount;
                             $row .= "<td class='px-2 py-1 text-center'>";
-                            $row .= "<input type='radio' id='item_$item->id' value='$item->id' class='form-radio download-selection' data-export-type='invoice' data-balance='$balance' data-debit='$rowAmount' data-credit='0'>";
+                            $row .= "<input type='radio' id='item_$item->id' value='$item->id' class='form-radio download-selection' data-export-type='invoice' data-previous-due='$rowPreviousDue'>";
                             $row .= "</td>";
                             $row .= "<td class='px-2 py-1 text-right'>".nf($item->amount)."</td>";
                             $row .= "<td class='px-2 py-1'></td>";
@@ -305,8 +333,9 @@ $users = userList();
                             $row .= "<td class='px-2 py-1'></td>";
                             $row .= "<td class='px-2 py-1'></td>";
                             $rowAmount = (float) $item->amount;
+                            $rowPreviousDue = $balance;
                             $balance -= $rowAmount;
-                            $row .= "<td class='px-2 py-1 text-center'><input class='payment-selection download-selection' data-export-type='payment' data-balance='$balance' data-debit='0' data-credit='$rowAmount' type='checkbox' value='$item->id' aria-label='Select payment $item->id'></td>";
+                            $row .= "<td class='px-2 py-1 text-center'><input class='payment-selection download-selection' data-export-type='payment' data-previous-due='$rowPreviousDue' type='checkbox' value='$item->id' aria-label='Select payment $item->id'></td>";
                             $row .= "<td class='px-2 py-1'></td>";
                             $row .= "<td class='px-2 py-1 text-right'>".nf($item->amount)."</td>";
                             $totalCredit += $rowAmount;
@@ -432,10 +461,8 @@ function openSalesExport(includePayments, includeOutstanding) {
     params.set('customer_id', '<?php echo (int) $obj->id; ?>');
     if (includeOutstanding) {
         const firstSelected = selected[0];
-        const rowBalance = parseFloat(firstSelected.dataset.balance || '0');
-        const rowDebit = parseFloat(firstSelected.dataset.debit || '0');
-        const rowCredit = parseFloat(firstSelected.dataset.credit || '0');
-        params.set('opening_balance', (rowBalance - rowDebit + rowCredit).toFixed(2));
+        const previousDue = parseFloat(firstSelected.dataset.previousDue || '0');
+        params.set('opening_balance', previousDue.toFixed(2));
     } else {
         params.set('sales_invoice', '1');
     }
