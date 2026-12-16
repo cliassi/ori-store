@@ -219,7 +219,7 @@ class PDF extends FPDF
             $this->Ln(5);
             $cell = 0;
             $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
-            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 5, 'OUTSTANDING', 1, 0, 'L');
+            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 5, 'PREVIOUS DUE', 1, 0, 'L');
             $cell += 4;
             $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
             $this->SetFont('','', 9);
@@ -294,7 +294,7 @@ class PDF extends FPDF
         $this->Ln(5);
         $cell = 0;
         $this->Cell($cw[$cell++], 6, '', 1, 0);
-        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 6, 'NET TOTAL', 1, 0, 'R');
+        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2] + $cw[$cell + 3], 6, 'CURRENT DUE', 1, 0, 'R');
         $cell += 4;
         $this->Cell($cw[$cell++], 6, nfz($runningBalance), 1, 0, 'R');
 
