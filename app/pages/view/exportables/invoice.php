@@ -133,7 +133,7 @@ class PDF extends FPDF
         $this->SetXY($paymentMethodX, $headerY);
         $this->Cell(30, 6, 'Date');
         $this->Cell(2, 6, ':');
-        $this->Cell(50, 6, df($documentDate), 'B', 0, 'R');
+        $this->Cell(50, 6, df($documentDate), 'B', 0, 'L');
 
         // $this->Ln(5);
         // $this->Cell(0, 0, $customer->name);
