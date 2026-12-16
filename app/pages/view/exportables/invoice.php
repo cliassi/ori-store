@@ -25,6 +25,10 @@ function parseInvoiceExportIds($value)
 
 $invoiceIds = parseInvoiceExportIds(isset($_GET['id']) ? $_GET['id'] : '');
 $paymentIds = parseInvoiceExportIds(isset($_GET['payment_ids']) ? $_GET['payment_ids'] : '');
+$isSalesInvoice = isset($_GET['sales_invoice']) && $_GET['sales_invoice'] == '1';
+if ($isSalesInvoice) {
+    $paymentIds = [];
+}
 $customerId = isset($_GET['customer_id']) ? (int) $_GET['customer_id'] : 0;
 if (!$customerId && $invoiceIds) {
     $customerId = (int) R::load('invoice', $invoiceIds[0])->customer_id;
@@ -47,7 +51,13 @@ if ($customerId <= 0 || (!$invoiceIds && !$paymentIds)) {
     exit('Select at least one invoice or payment for a valid customer.');
 }
 
-$outstandingBalance = \customerLedgerBalance($customerId);
+$showOutstandingBalance = !$isSalesInvoice;
+$outstandingBalance = 0;
+if ($showOutstandingBalance) {
+    $outstandingBalance = isset($_GET['opening_balance']) && is_numeric($_GET['opening_balance'])
+        ? (float) $_GET['opening_balance']
+        : \customerLedgerBalance($customerId);
+}
 $invoiceIdString = implode(',', $invoiceIds);
 $ref = $invoiceIds
     ? "".date("y", time()).zerofill(substr($invoiceIdString, 5, 4), 5)
@@ -141,7 +151,7 @@ class PDF extends FPDF
     function FancyTable()
     {
         
-        global $invoiceIds, $paymentIds, $customerId, $outstandingBalance;
+        global $invoiceIds, $paymentIds, $customerId, $outstandingBalance, $showOutstandingBalance;
         global $ref;
         $lineHeight = 89;
         $fillAlpha = .3;
@@ -203,14 +213,16 @@ class PDF extends FPDF
         $total_days = $total_salary = $total_hours = 0;
         $this->SetFont('','', 9);
 
-        $this->SetFont('','B', 9);
-        $this->Ln(5);
-        $cell = 0;
-        $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
-        $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, 'OUTSTANDING BALANCE', 1, 0, 'R');
-        $cell += 3;
-        $this->Cell($cw[$cell++], 5, nfz($outstandingBalance), 1, 0, 'R');
-        $this->SetFont('','', 9);
+        if ($showOutstandingBalance) {
+            $this->SetFont('','B', 9);
+            $this->Ln(5);
+            $cell = 0;
+            $this->Cell($cw[$cell++], 5, '', 1, 0, 'C');
+            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, 'OUTSTANDING BALANCE', 1, 0, 'R');
+            $cell += 3;
+            $this->Cell($cw[$cell++], 5, nfz($outstandingBalance), 1, 0, 'R');
+            $this->SetFont('','', 9);
+        }
 
         $invoices = $invoiceIds
             ? R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId])

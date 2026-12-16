@@ -29,6 +29,12 @@
     line-height: 1;
   }
 
+  .delete-selected-button {
+    background-color: rgba(220, 53, 69, 0.5) !important;
+    border-color: rgba(220, 53, 69, 0.5) !important;
+    color: #fff !important;
+  }
+
   td .table-bordered td{
     border: none !important;
   }
@@ -279,7 +285,10 @@ print "<form method='post'>
                 <div><img src='" . ROOT . "/$obj->image' height='64px'></div>
                 <h5>$obj->contact</h5>
                 <h5><a class=' px-5 mb-1' href='tel:$obj->mobile'>$obj->mobile</a></h5>
-                <div class='text-end'><a class='btn btn-success' onClick='redirectWithSelected()'><i class='fas fa-download'></i> Download</a></div>
+                <div class='d-flex justify-content-end flex-wrap gap-2'>
+                  <a class='btn btn-success' onClick='redirectWithSelected()'><i class='fas fa-download'></i> Sales with Outstanding</a>
+                  <a class='btn btn-primary' onClick='redirectWithInvoicesOnly()'><i class='fas fa-file-invoice'></i> Sales Invoice</a>
+                </div>
                 <hr>
                 <div class='text-end'><a href='/store/customer/edit/" . ID . "'><i class='fa fa-user'></i> Profile</a></div>
               </div>
@@ -289,7 +298,7 @@ print "<form method='post'>
                     <thead>
                       <tr>
                         <th class='text-center'>$orderAction</th>
-                        <th class='text-center'><a class='btn btn-warning' href='../../collection/add?customer=" . ID . "'>Collection</a> " . ((uid() == 1) ? "<button type='button' class='btn btn-danger' title='Delete selected invoices' onClick='redirectWithSelected2()'><i class='fas fa-trash'></i> Delete</button>" : "") . "</th>";
+                        <th class='text-center'><a class='btn btn-warning' href='../../collection/add?customer=" . ID . "'>Collection</a> " . ((uid() == 1) ? "<button type='button' class='btn btn-sm delete-selected-button' title='Delete selected invoices' aria-label='Delete selected invoices' onClick='redirectWithSelected2()'><i class='fas fa-times' aria-hidden='true'></i></button>" : "") . "</th>";
 //  <a class='btn btn-info' onClick='redirectWithSelected()'><i class='fas fa-print'></i> Print</a>";
 // print "<th class='text-center'><a class='btn btn-success' href='/store/customer/edit/" . ID . "'>Profile</a></th>
 print "</tr>
@@ -342,6 +351,7 @@ $counter = $trans->num_rows;
 $users = userList();
 $lastDate = '';
 $class = 'odd';
+$firstRowOpeningBalance = null;
 while ($item = mysqli_fetch_object($trans)) {
   if ($lastDate == '')
     $lastDate = $item->sort_date;
@@ -486,7 +496,13 @@ while ($item = mysqli_fetch_object($trans)) {
     sum('balance', 0 - $item->amount);
     sum('credit', $item->amount);
   }
-  print "<td class='text-right'>" . nf(sum('balance')) . "</td>";
+  $runningBalance = sum('balance');
+  if ($firstRowOpeningBalance === null) {
+    $firstRowDebit = $item->src == 'invoice' ? (float) $item->amount : 0;
+    $firstRowCredit = $item->src == 'collection' ? (float) $item->amount : 0;
+    $firstRowOpeningBalance = $runningBalance - $firstRowDebit + $firstRowCredit;
+  }
+  print "<td class='text-right'>" . nf($runningBalance) . "</td>";
   print "<td nowrap class='text-center'>";
   if ($item->src == 'invoice') {
     //print "<a type='button' class='btn btn-sm btn-warning' href='".ROOT."/invoice/print/$item->id' ><i class='fas fa-print'></i></a>";
@@ -729,16 +745,18 @@ while ($remark = mysqli_fetch_object($remarks)) {
     })
   }
 
-  function redirectWithSelected() {
+  function openSalesExport(includePayments, includeOutstanding) {
     const selected = Array.from(document.querySelectorAll('.download-selection:checked'));
     const invoiceIds = selected
       .filter(input => input.dataset.exportType === 'invoice')
       .map(input => input.value);
-    const paymentIds = selected
-      .filter(input => input.dataset.exportType === 'payment')
-      .map(input => input.value);
+    const paymentIds = includePayments
+      ? selected.filter(input => input.dataset.exportType === 'payment').map(input => input.value)
+      : [];
     if (invoiceIds.length === 0 && paymentIds.length === 0) {
-      alert("Please select at least one invoice or payment.");
+      alert(includePayments
+        ? "Please select at least one invoice or payment."
+        : "Please select at least one invoice.");
       return;
     }
 
@@ -746,9 +764,22 @@ while ($remark = mysqli_fetch_object($remarks)) {
     if (invoiceIds.length) params.set('id', invoiceIds.join(','));
     if (paymentIds.length) params.set('payment_ids', paymentIds.join(','));
     params.set('customer_id', "<?php echo (int) $obj->id; ?>");
+    if (includeOutstanding) {
+      params.set('opening_balance', "<?php echo number_format((float) $firstRowOpeningBalance, 2, '.', ''); ?>");
+    } else {
+      params.set('sales_invoice', '1');
+    }
     const newPage = "http://43.216.235.55/store/app/pages/view/exportables/invoice.php?" + params.toString();
 
     window.open(newPage, '_blank');
+  }
+
+  function redirectWithSelected() {
+    openSalesExport(true, true);
+  }
+
+  function redirectWithInvoicesOnly() {
+    openSalesExport(false, false);
   }
 
   function redirectWithSelected2() {
