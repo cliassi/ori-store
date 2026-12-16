@@ -545,10 +545,10 @@ echo <<<HTML
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; background: #eef1f4; color: #222; font: 16px Arial, sans-serif; }
-    .share-toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .14); }
+    .share-toolbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .14); }
     .share-toolbar button, .share-toolbar a { min-height: 42px; padding: 0 14px; border: 0; border-radius: 6px; background: #1467d2; color: #fff; font: inherit; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
     #download-image { background: #515b66; }
-    #share-status { margin-right: auto; color: #555; font-size: 13px; }
+    #share-status { flex: 1 1 100%; color: #555; font-size: 13px; }
     main { padding: 12px; }
     #invoice-image { display: block; width: 100%; max-width: 1100px; height: auto; margin: 0 auto; background: #fff; }
     @media (min-width: 769px) { .share-toolbar { display: none; } body.mobile-share .share-toolbar { display: flex; } main { padding: 0; } }
@@ -558,6 +558,7 @@ echo <<<HTML
   <div class="share-toolbar">
     <span id="share-status" role="status" aria-live="polite"></span>
     <button id="share-image" type="button">Share image</button>
+    <button id="copy-image" type="button">Copy image</button>
     <a id="download-image" href="$imageUrlHtml" download="$fileNameHtml" target="_blank" rel="noopener">Download image</a>
   </div>
   <main><img id="invoice-image" src="$imageUrlHtml" alt="Invoice"></main>
@@ -565,11 +566,47 @@ echo <<<HTML
     const imageUrl = $imageUrlJson;
     const fileName = $fileNameJson;
     const shareButton = document.getElementById('share-image');
+    const copyButton = document.getElementById('copy-image');
     const status = document.getElementById('share-status');
     const isMobile = window.matchMedia('(max-width: 768px)').matches
       || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
       || navigator.maxTouchPoints > 1;
     let imageFile = null;
+    let clipboardImage = null;
+
+    function prepareClipboardImage() {
+      const image = document.getElementById('invoice-image');
+      return new Promise(function (resolve, reject) {
+        function drawImageToCanvas() {
+          try {
+            if (!image.naturalWidth || !image.naturalHeight) {
+              throw new Error('Invoice image is not ready.');
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Canvas is unavailable.');
+            context.drawImage(image, 0, 0);
+            canvas.toBlob(function (blob) {
+              if (blob) resolve(blob);
+              else reject(new Error('Could not prepare the clipboard image.'));
+            }, 'image/png');
+          } catch (error) {
+            reject(error);
+          }
+        }
+
+        if (image.complete) {
+          drawImageToCanvas();
+        } else {
+          image.addEventListener('load', drawImageToCanvas, { once: true });
+          image.addEventListener('error', function () {
+            reject(new Error('Invoice image could not be loaded.'));
+          }, { once: true });
+        }
+      });
+    }
 
     if (!isMobile) {
       window.location.replace(imageUrl);
@@ -588,13 +625,36 @@ echo <<<HTML
         })
         .then(function (blob) {
           imageFile = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+          if (window.isSecureContext && navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+            return prepareClipboardImage().then(function (clipboardBlob) {
+              clipboardImage = clipboardBlob;
+              status.textContent = 'Image ready to share or copy.';
+            });
+          }
           status.textContent = window.isSecureContext
-            ? 'Ready to share the image.'
-            : 'Direct sharing requires HTTPS. Download the image to share it from your files app.';
+            ? 'Image ready. Clipboard image copy is not supported in this browser.'
+            : 'Direct sharing and clipboard copy require HTTPS. Use Download image for now.';
         })
         .catch(function () {
           status.textContent = 'Image sharing is unavailable. Use Download instead.';
         });
+
+      copyButton.addEventListener('click', async function () {
+        if (!window.isSecureContext || !navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem) {
+          status.textContent = 'Copying an image requires HTTPS and clipboard image support.';
+          return;
+        }
+        if (!clipboardImage) {
+          status.textContent = 'The image is still preparing. Try again in a moment.';
+          return;
+        }
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': clipboardImage })]);
+          status.textContent = 'Image copied. Paste it into WhatsApp.';
+        } catch (error) {
+          status.textContent = 'Could not copy the image. Use Download image instead.';
+        }
+      });
 
       shareButton.addEventListener('click', async function () {
         let canShareFile = false;
