@@ -514,9 +514,148 @@ $pdf->Cell(140, 0, "");
 
 // $pdf->Output('I', COMPANY."$ref.pdf");
 $pdf->Output("docs/$ref.pdf",'F');
-convertPdfToImages("docs/$ref.pdf", $ref);
+$generatedFiles = convertPdfToImages("docs/$ref.pdf", $ref);
 unlink("docs/$ref.pdf");
-header("location:http://43.216.235.55/store/app/pages/view/exportables/docs/$ref.jpg");
+$imagePath = __DIR__ . '/docs/' . $ref . '.jpg';
+if (!is_file($imagePath) && $generatedFiles && is_file($generatedFiles[0])) {
+    if (!copy($generatedFiles[0], $imagePath)) {
+        throw new Exception("Could not prepare the invoice image: $imagePath");
+    }
+}
+if (!is_file($imagePath)) {
+    throw new Exception("Invoice image was not generated: $imagePath");
+}
+
+$scriptPath = isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '/store/app/pages/view/exportables/invoice.php';
+$imageUrl = rtrim(dirname($scriptPath), '/') . '/docs/' . rawurlencode($ref) . '.jpg';
+$imageUrlHtml = htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8');
+  $imageUrlJson = json_encode($imageUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+  $fileName = $ref . '.jpg';
+  $fileNameJson = json_encode($fileName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+header('Content-Type: text/html; charset=utf-8');
+echo <<<HTML
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Invoice</title>
+  <noscript><meta http-equiv="refresh" content="0;url=$imageUrlHtml"></noscript>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef1f4; color: #222; font: 16px Arial, sans-serif; }
+    .share-toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .14); }
+    .share-toolbar button, .share-toolbar a { min-height: 42px; padding: 0 14px; border: 0; border-radius: 6px; background: #1467d2; color: #fff; font: inherit; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+    #download-image { background: #515b66; }
+    #share-status { margin-right: auto; color: #555; font-size: 13px; }
+    main { padding: 12px; }
+    #invoice-image { display: block; width: 100%; max-width: 1100px; height: auto; margin: 0 auto; background: #fff; }
+    @media (min-width: 769px) { .share-toolbar { display: none; } body.mobile-share .share-toolbar { display: flex; } main { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="share-toolbar">
+    <span id="share-status" role="status" aria-live="polite"></span>
+    <button id="share-image" type="button">Share image</button>
+    <button id="download-image" type="button">Download image</button>
+  </div>
+  <main><img id="invoice-image" src="$imageUrlHtml" alt="Invoice"></main>
+  <script>
+    const imageUrl = $imageUrlJson;
+    const fileName = $fileNameJson;
+    const shareButton = document.getElementById('share-image');
+    const downloadButton = document.getElementById('download-image');
+    const status = document.getElementById('share-status');
+    const isMobile = window.matchMedia('(max-width: 768px)').matches
+      || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+      || navigator.maxTouchPoints > 1;
+    let imageFile = null;
+
+    function downloadImageFile() {
+      if (!imageFile) {
+        status.textContent = 'The image is still preparing. Try again in a moment.';
+        return false;
+      }
+      const objectUrl = URL.createObjectURL(imageFile);
+      const temporaryLink = document.createElement('a');
+      temporaryLink.href = objectUrl;
+      temporaryLink.download = fileName;
+      temporaryLink.target = '_blank';
+      temporaryLink.rel = 'noopener';
+      temporaryLink.style.display = 'none';
+      document.body.appendChild(temporaryLink);
+      temporaryLink.click();
+      temporaryLink.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
+      return true;
+    }
+
+    if (!isMobile) {
+      window.location.replace(imageUrl);
+    } else {
+      document.body.classList.add('mobile-share');
+      if (!window.isSecureContext) {
+        status.textContent = 'Direct sharing requires HTTPS. Download the image to share it from your files app.';
+      } else {
+        status.textContent = 'Preparing image...';
+      }
+
+      fetch(imageUrl, { cache: 'no-store' })
+        .then(function (response) {
+          if (!response.ok) throw new Error('Image could not be loaded.');
+          return response.blob();
+        })
+        .then(function (blob) {
+          imageFile = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+          status.textContent = window.isSecureContext
+            ? 'Ready to share the image.'
+            : 'Direct sharing requires HTTPS. Download the image to share it from your files app.';
+        })
+        .catch(function () {
+          status.textContent = 'Image sharing is unavailable. Use Download instead.';
+        });
+
+      downloadButton.addEventListener('click', function () {
+        if (downloadImageFile()) status.textContent = 'Image download started.';
+      });
+
+      shareButton.addEventListener('click', async function () {
+        let canShareFile = false;
+        try {
+          canShareFile = Boolean(
+            window.isSecureContext
+            && imageFile
+            && navigator.share
+            && navigator.canShare
+            && navigator.canShare({ files: [imageFile] })
+          );
+        } catch (error) {
+          canShareFile = false;
+        }
+
+        if (!canShareFile) {
+          const downloaded = downloadImageFile();
+          if (downloaded) {
+            status.textContent = window.isSecureContext
+              ? 'Direct file sharing is not supported here. The image was downloaded.'
+              : 'Direct sharing requires HTTPS. The image was downloaded for sharing from your files app.';
+          }
+          return;
+        }
+
+        try {
+          await navigator.share({ files: [imageFile], title: 'Invoice' });
+        } catch (error) {
+          if (error.name !== 'AbortError') {
+            status.textContent = 'The image could not be shared.';
+          }
+        }
+      });
+    }
+  </script>
+</body>
+</html>
+HTML;
 
 
 function convertPdfToImages($pdfFilename, $outputName){
