@@ -532,8 +532,7 @@ if (!is_file($imagePath)) {
     throw new Exception("Invoice image was not generated: $imagePath");
 }
 
-$scriptPath = isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '/store/app/pages/view/exportables/invoice.php';
-$imageUrl = rtrim(dirname($scriptPath), '/') . '/docs/' . rawurlencode($ref) . '.jpg';
+$imageUrl = 'http://43.216.235.55/store/app/pages/view/exportables/docs/' . $ref . '.jpg';
 $imageUrlHtml = htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8');
   $imageUrlJson = json_encode($imageUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
   $fileName = $ref . '.jpg';
