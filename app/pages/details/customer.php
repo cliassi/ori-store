@@ -752,6 +752,9 @@ while ($remark = mysqli_fetch_object($remarks)) {
     const paymentIds = includePayments
       ? selected.filter(input => input.dataset.exportType === 'payment').map(input => input.value)
       : [];
+    const transactionOrder = selected
+      .filter(input => input.dataset.exportType === 'invoice' || (includePayments && input.dataset.exportType === 'payment'))
+      .map(input => input.dataset.exportType + ':' + input.value);
     if (invoiceIds.length === 0 && paymentIds.length === 0) {
       alert(includePayments
         ? "Please select at least one invoice or payment."
@@ -762,6 +765,7 @@ while ($remark = mysqli_fetch_object($remarks)) {
     const params = new URLSearchParams();
     if (invoiceIds.length) params.set('id', invoiceIds.join(','));
     if (paymentIds.length) params.set('payment_ids', paymentIds.join(','));
+    if (transactionOrder.length) params.set('transaction_order', transactionOrder.join(','));
     params.set('customer_id', "<?php echo (int) $obj->id; ?>");
     if (includeOutstanding) {
       const firstSelected = selected[0];

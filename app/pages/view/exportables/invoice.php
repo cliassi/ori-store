@@ -23,6 +23,28 @@ function parseInvoiceExportIds($value)
     return array_values(array_unique($ids));
 }
 
+function parseInvoiceTransactionOrder($value)
+{
+    if (!is_scalar($value)) {
+        return [];
+    }
+
+    $transactions = [];
+    foreach (explode(',', (string) $value) as $part) {
+        $segments = explode(':', trim($part), 2);
+        if (count($segments) !== 2) {
+            continue;
+        }
+        $type = strtolower(trim($segments[0]));
+        $id = trim($segments[1]);
+        if (!in_array($type, ['invoice', 'payment'], true) || !ctype_digit($id) || (int) $id <= 0) {
+            continue;
+        }
+        $transactions[] = ['type' => $type, 'id' => (int) $id];
+    }
+    return $transactions;
+}
+
 $invoiceIds = parseInvoiceExportIds(isset($_GET['id']) ? $_GET['id'] : '');
 $paymentIds = parseInvoiceExportIds(isset($_GET['payment_ids']) ? $_GET['payment_ids'] : '');
 $isSalesInvoice = isset($_GET['sales_invoice']) && $_GET['sales_invoice'] == '1';
@@ -51,6 +73,33 @@ if ($customerId > 0) {
 if ($customerId <= 0 || (!$invoiceIds && !$paymentIds)) {
     http_response_code(400);
     exit('Select at least one invoice or payment for a valid customer.');
+}
+
+$transactionOrder = parseInvoiceTransactionOrder(isset($_GET['transaction_order']) ? $_GET['transaction_order'] : '');
+$statementTransactions = [];
+$allowedInvoices = array_fill_keys($invoiceIds, true);
+$allowedPayments = array_fill_keys($paymentIds, true);
+$seenInvoices = [];
+$seenPayments = [];
+foreach ($transactionOrder as $transaction) {
+    $transactionId = $transaction['id'];
+    if ($transaction['type'] === 'invoice' && isset($allowedInvoices[$transactionId]) && !isset($seenInvoices[$transactionId])) {
+        $statementTransactions[] = ['type' => 'invoice', 'id' => $transactionId];
+        $seenInvoices[$transactionId] = true;
+    } elseif ($transaction['type'] === 'payment' && isset($allowedPayments[$transactionId]) && !isset($seenPayments[$transactionId])) {
+        $statementTransactions[] = ['type' => 'payment', 'id' => $transactionId];
+        $seenPayments[$transactionId] = true;
+    }
+}
+foreach ($invoiceIds as $invoiceId) {
+    if (!isset($seenInvoices[$invoiceId])) {
+        $statementTransactions[] = ['type' => 'invoice', 'id' => $invoiceId];
+    }
+}
+foreach ($paymentIds as $paymentId) {
+    if (!isset($seenPayments[$paymentId])) {
+        $statementTransactions[] = ['type' => 'payment', 'id' => $paymentId];
+    }
 }
 
 $showOutstandingBalance = !$isSalesInvoice;
@@ -164,7 +213,7 @@ class PDF extends FPDF
     function FancyTable()
     {
         
-        global $invoiceIds, $paymentIds, $customerId, $outstandingBalance, $showOutstandingBalance;
+        global $invoiceIds, $paymentIds, $customerId, $outstandingBalance, $showOutstandingBalance, $statementTransactions;
         global $ref;
         $lineHeight = 89;
         $fillAlpha = .3;
@@ -241,66 +290,56 @@ class PDF extends FPDF
         $invoices = $invoiceIds
             ? R::find('invoice', 'customer_id=? AND id IN (' . implode(',', $invoiceIds) . ')', [$customerId])
             : [];
-        $i = 1;
-        $total = 0;
-        foreach ($invoices as $key => $invoice) {
-            // $item = R::findOne('invoice_item', 'invoice_id=?', [$invoice->id]);
-            // $this->Ln(5);
-            // $cell = 0;
-            // $extra = "";
-            // $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
-            // $this->Cell($cw[$cell++], 5, $item->description, 1, 0);
-            // $this->Cell($cw[$cell++], 5, nf($item->price), 1, 0, 'C');
-            // $this->Cell($cw[$cell++], 5, $item->quantity, 1, 0, 'C');
-            // $this->Cell($cw[$cell++], 5, nf($item->price * $item->quantity), 1, 0, 'R');
-            // $total += $item->price * $item->quantity;
-            
-            $items = R::find('invoice_item', 'invoice_id=?', [$invoice->id]);
-
-            foreach($items as $item){
-                $this->Ln(5);
-                $cell = 0;
-                $extra = "";
-                $description = trim((string) $item->description);
-                if ($description === '' && (int) $item->product_variance_id > 0) {
-                    $variance = R::load('product_variance', (int) $item->product_variance_id);
-                    $description = trim((string) $variance->particulars);
-                }
-                $lineTotal = (float) $item->price * (float) $item->quantity;
-                $runningBalance += $lineTotal;
-                $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
-                $this->Cell($cw[$cell++], 5, $description, 1, 0);
-                $this->Cell($cw[$cell++], 5, nf($item->price), 1, 0, 'C');
-                $this->Cell($cw[$cell++], 5, $item->quantity, 1, 0, 'C');
-                $this->Cell($cw[$cell++], 5, nf($lineTotal), 1, 0, 'R');
-                $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
-                $total += $lineTotal;
-            }
-        }
-
         $payments = $paymentIds
             ? R::find('collection', 'customer_id=? AND id IN (' . implode(',', $paymentIds) . ')', [$customerId])
             : [];
-        foreach ($paymentIds as $paymentId) {
-            if (!isset($payments[$paymentId])) continue;
-            $payment = $payments[$paymentId];
-            $paymentAmount = (float) $payment->amount;
-            $paymentDate = nn($payment->payment_date) ? $payment->payment_date : $payment->date;
-            $descriptionParts = ['Payment'];
-            if (nn($paymentDate)) $descriptionParts[] = df($paymentDate);
-            if (nn($payment->payment_method)) $descriptionParts[] = $payment->payment_method;
-            if (nn($payment->description)) $descriptionParts[] = $payment->description;
-            $paymentDescription = implode(' - ', $descriptionParts);
+        $i = 1;
+        $total = 0;
+        foreach ($statementTransactions as $transaction) {
+            if ($transaction['type'] === 'invoice') {
+                if (!isset($invoices[$transaction['id']])) continue;
+                $invoice = $invoices[$transaction['id']];
+                $items = R::find('invoice_item', 'invoice_id=?', [$invoice->id]);
 
-            $this->Ln(5);
-            $cell = 0;
-            $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
-            $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, $paymentDescription, 1, 0);
-            $cell += 3;
-            $this->Cell($cw[$cell++], 5, nf(0 - $paymentAmount), 1, 0, 'R');
-            $runningBalance -= $paymentAmount;
-            $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
-            $total -= $paymentAmount;
+                foreach ($items as $item) {
+                    $this->Ln(5);
+                    $cell = 0;
+                    $description = trim((string) $item->description);
+                    if ($description === '' && (int) $item->product_variance_id > 0) {
+                        $variance = R::load('product_variance', (int) $item->product_variance_id);
+                        $description = trim((string) $variance->particulars);
+                    }
+                    $lineTotal = (float) $item->price * (float) $item->quantity;
+                    $runningBalance += $lineTotal;
+                    $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
+                    $this->Cell($cw[$cell++], 5, $description, 1, 0);
+                    $this->Cell($cw[$cell++], 5, nf($item->price), 1, 0, 'C');
+                    $this->Cell($cw[$cell++], 5, $item->quantity, 1, 0, 'C');
+                    $this->Cell($cw[$cell++], 5, nf($lineTotal), 1, 0, 'R');
+                    $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
+                    $total += $lineTotal;
+                }
+            } else {
+                if (!isset($payments[$transaction['id']])) continue;
+                $payment = $payments[$transaction['id']];
+                $paymentAmount = (float) $payment->amount;
+                $paymentDate = nn($payment->payment_date) ? $payment->payment_date : $payment->date;
+                $descriptionParts = ['Payment'];
+                if (nn($paymentDate)) $descriptionParts[] = df($paymentDate);
+                if (nn($payment->payment_method)) $descriptionParts[] = $payment->payment_method;
+                if (nn($payment->description)) $descriptionParts[] = $payment->description;
+                $paymentDescription = implode(' - ', $descriptionParts);
+
+                $this->Ln(5);
+                $cell = 0;
+                $this->Cell($cw[$cell++], 5, zerofill($i++,2), 1, 0, 'C');
+                $this->Cell($cw[$cell] + $cw[$cell + 1] + $cw[$cell + 2], 5, $paymentDescription, 1, 0);
+                $cell += 3;
+                $this->Cell($cw[$cell++], 5, nf(0 - $paymentAmount), 1, 0, 'R');
+                $runningBalance -= $paymentAmount;
+                $this->Cell($cw[$cell++], 5, nfz($runningBalance), 1, 0, 'R');
+                $total -= $paymentAmount;
+            }
         }
 
         $this->SetFont('','B', 9);
