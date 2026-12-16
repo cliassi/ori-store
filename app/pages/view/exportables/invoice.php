@@ -61,8 +61,9 @@ if ($showOutstandingBalance) {
         : \customerLedgerBalance($customerId);
 }
 $documentLabel = $isSalesInvoice ? 'Invoice No:' : 'Document No:';
+$documentPrefix = $isSalesInvoice ? 'INV' : 'DOC';
 $documentNo = $invoiceIds
-    ? 'INV' . zerofill($invoiceIds[0], 5) . '-D'
+    ? $documentPrefix . zerofill($invoiceIds[0], 5) . '-D'
     : 'OR' . zerofill($paymentIds[0], 5);
 $invoiceIdString = implode(',', $invoiceIds);
 $ref = $invoiceIds
