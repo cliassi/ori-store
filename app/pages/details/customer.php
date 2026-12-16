@@ -315,7 +315,9 @@ print "<th width='20px'>No. </th>
         <th width='50px'></th>
         <th width='50px'>Invoice By</th>
         <th width='50px'>Approve?</th>
-        <th width='20px'></th>
+        <th width='20px'>
+          <input type='checkbox' id='select-all-statement-items' aria-label='Select all visible statement rows' title='Select all visible statement rows'>
+        </th>
         <th width='30px'>Debit </th>
         <th width='30px'>Credit  </th>
         <th width='30px'>Balance</th>
@@ -773,6 +775,33 @@ while ($remark = mysqli_fetch_object($remarks)) {
     const newPage = "http://43.216.235.55/store/app/pages/view/exportables/invoice.php?" + params.toString();
 
     window.open(newPage, '_blank');
+  }
+
+  function syncStatementSelectAll() {
+    const master = document.getElementById('select-all-statement-items');
+    if (!master) return;
+    const rows = Array.from(document.querySelectorAll('.download-selection')).filter((input) => {
+      const row = input.closest('tr');
+      return !row || !row.classList.contains('hidden');
+    });
+    const checkedCount = rows.filter((input) => input.checked).length;
+    master.checked = rows.length > 0 && checkedCount === rows.length;
+    master.indeterminate = checkedCount > 0 && checkedCount < rows.length;
+  }
+
+  const selectAllStatementItems = document.getElementById('select-all-statement-items');
+  if (selectAllStatementItems) {
+    selectAllStatementItems.addEventListener('change', function () {
+      document.querySelectorAll('.download-selection').forEach((input) => {
+        const row = input.closest('tr');
+        if (!row || !row.classList.contains('hidden')) input.checked = this.checked;
+      });
+      this.indeterminate = false;
+    });
+
+    document.querySelectorAll('.download-selection').forEach((input) => {
+      input.addEventListener('change', syncStatementSelectAll);
+    });
   }
 
   function redirectWithSelected() {
