@@ -391,7 +391,7 @@ $collected = $i->quantity;
           print "<tfoot><tr>
             <th colspan='2' class='text-end'>Total</th>
             <th class='text-end customer-total-price'>" . nf($totalPrice) . "</th>
-            <th class='text-center customer-total-qty'>" . nf($totalQty) . "</th>
+            <th class='text-center customer-total-qty'>" . nf0($totalQty) . "</th>
           </tr></tfoot>";
         }
         print "</table>

@@ -645,15 +645,16 @@ if(isset($post->assign) && nn($post->delivery_staff)){
 
       document.addEventListener('change', function(e) {
         if (e.target && e.target.id === 'select-all-customers') {
+          const shouldSelect = e.target.checked;
           document.querySelectorAll('.orders input.selected-customer').forEach(function(box) {
-            if (box.checked !== e.target.checked) {
-              box.checked = e.target.checked;
+            if (box.checked !== shouldSelect) {
+              box.checked = shouldSelect;
               box.dispatchEvent(new Event('change', {
                 bubbles: true
               }));
             }
           });
-          if (e.target.checked) {
+          if (shouldSelect) {
             if (typeof collapseAllCustomers === 'function') collapseAllCustomers();
             window.__dcollectCollapsedOnce = true;
           } else {
@@ -734,7 +735,7 @@ if(isset($post->assign) && nn($post->delivery_staff)){
           maximumFractionDigits: 2
         });
         totalQtyCell.textContent = totalQty.toLocaleString(undefined, {
-          maximumFractionDigits: 2
+          maximumFractionDigits: 0
         });
       }
 
