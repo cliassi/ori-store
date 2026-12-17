@@ -106,7 +106,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
                       WHERE i.id IN ($itemIdList)
                         AND i.product_variance_id IS NOT NULL
                         AND i.product_variance_id > 0
-                        AND LOWER(COALESCE(co.status, '')) <> 'approved'
+                        AND LOWER(COALESCE(co.status, '')) NOT IN ('approved', 'ordered')
                       ORDER BY i.customer_order_id, i.id";
         $itemsResult = mysqli_query($c, $itemsSql);
         $ordersToApprove = [];
@@ -125,6 +125,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
         foreach ($ordersToApprove as $orderId => $orderData) {
             $approvedItemIds = [];
             $orderProductNames = [];
+            $lastInvoiceId = 0;
             foreach ($orderData['items'] as $item) {
                 $invoiceId = $createOrderItemInvoice(
                     $orderId,
@@ -134,6 +135,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
                 );
                 if ($invoiceId) {
                     $approvedItemIds[] = (int)$item['id'];
+                    $lastInvoiceId = (int)$invoiceId;
                     $bulkApprovedItems++;
                     $productName = isset($item['product_name']) ? trim((string)$item['product_name']) : '';
                     if ($productName === '' && !empty($item['product_id'])) {
@@ -148,14 +150,18 @@ if (isset($post) && !empty($post->bulk_approve)) {
             }
 
             if ($approvedItemIds) {
-                $approvedItemIdList = implode(',', $approvedItemIds);
-                mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = " . (int)$orderId . " AND id IN ($approvedItemIdList)");
-
                 $remainingResult = mysqli_query($c, "SELECT COUNT(*) AS remaining FROM customer_order_item WHERE customer_order_id = " . (int)$orderId);
                 $remainingRow = $remainingResult ? mysqli_fetch_assoc($remainingResult) : null;
                 $remaining = $remainingRow ? (int)$remainingRow['remaining'] : 0;
-                if ($remaining === 0) {
-                    mysqli_query($c, "DELETE FROM customer_order WHERE id = " . (int)$orderId);
+                if ($remaining > 0 && $remaining === count($approvedItemIds)) {
+                    mysqli_query(
+                        $c,
+                        "UPDATE customer_order SET status='approved', invoice_id=" . (int)$lastInvoiceId
+                        . " WHERE id=" . (int)$orderId
+                    );
+                } else {
+                    $approvedItemIdList = implode(',', $approvedItemIds);
+                    mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = " . (int)$orderId . " AND id IN ($approvedItemIdList)");
                 }
 
                 $customerId = (int)$orderData['customer_id'];
@@ -241,7 +247,7 @@ if (isset($post) && !empty($post->bulk_delete)) {
                FROM customer_order_item i
                INNER JOIN customer_order co ON co.id = i.customer_order_id
               WHERE i.id IN ($itemIdList)
-                AND LOWER(COALESCE(co.status, '')) <> 'approved'"
+                AND LOWER(COALESCE(co.status, '')) NOT IN ('approved', 'ordered')"
         );
         $itemsByOrder = [];
         while ($itemsResult && ($item = mysqli_fetch_assoc($itemsResult))) {
@@ -299,6 +305,10 @@ if ($approveId) {
         echo '<div class="alert alert-danger">Order not found.</div>';
         exit;
     }
+    if (in_array(strtolower((string)$order->status), ['approved', 'ordered'], true)) {
+        echo '<div class="alert alert-info">This order has already been approved.</div>';
+        exit;
+    }
     
     $selectedIds = [];
     if (isset($post) && isset($post->coi) && is_array($post->coi)) {
@@ -322,6 +332,7 @@ if ($approveId) {
     $itemsResult = mysqli_query($c, $itemsSql);
 
     $approvedItemIds = [];
+    $lastInvoiceId = 0;
     while ($item = mysqli_fetch_assoc($itemsResult)) {
         $varianceId = isset($item['product_variance_id']) ? (int)$item['product_variance_id'] : 0;
         if ($varianceId <= 0) continue;
@@ -334,18 +345,22 @@ if ($approveId) {
         );
         if ($invoiceId && isset($item['id'])) {
             $approvedItemIds[] = (int)$item['id'];
+            $lastInvoiceId = (int)$invoiceId;
         }
     }
 
     if (!empty($approvedItemIds)) {
-        $approvedList = implode(',', array_values(array_filter(array_map('intval', $approvedItemIds))));
-        mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = $id AND id IN ($approvedList)");
-    }
-
-    $remainRes = mysqli_query($c, "SELECT COUNT(*) c FROM customer_order_item WHERE customer_order_id = $id");
-    $remain = $remainRes ? (int)mysqli_fetch_object($remainRes)->c : 0;
-    if ($remain <= 0) {
-        mysqli_query($c, "DELETE FROM customer_order WHERE id = $id");
+        $itemCountRes = mysqli_query($c, "SELECT COUNT(*) c FROM customer_order_item WHERE customer_order_id = $id");
+        $itemCount = $itemCountRes ? (int)mysqli_fetch_object($itemCountRes)->c : 0;
+        if ($itemCount > 0 && $itemCount === count($approvedItemIds)) {
+            mysqli_query(
+                $c,
+                "UPDATE customer_order SET status='approved', invoice_id=" . (int)$lastInvoiceId . " WHERE id=$id"
+            );
+        } else {
+            $approvedList = implode(',', array_values(array_filter(array_map('intval', $approvedItemIds))));
+            mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = $id AND id IN ($approvedList)");
+        }
     }
 
     if (!empty($approvedItemIds)) {
@@ -384,7 +399,7 @@ if (isset($post) && ((isset($post->delete_id) && $post->delete_id) || (isset($po
     $orderResult = mysqli_query($c, "SELECT status FROM customer_order WHERE id = $orderId LIMIT 1");
     $order = $orderResult ? mysqli_fetch_object($orderResult) : null;
     $deleteMessage = 'Could not delete this order. Please try again.';
-    if ($order && strtolower((string)$order->status) !== 'approved') {
+    if ($order && !in_array(strtolower((string)$order->status), ['approved', 'ordered'], true)) {
         $deleteItemsResult = mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = $orderId");
         if ($deleteItemsResult) {
             $deleteOrderResult = mysqli_query($c, "DELETE FROM customer_order WHERE id = $orderId");
@@ -644,7 +659,7 @@ $res = mysqli_query($c, $sql);
                 echo '<input type="checkbox" class="group-checkall" data-group="' . $groupToken . '" style="float:right; margin-top:2px;" aria-label="select all">';
                 echo '<div class="order-meta">';
                 echo 'ORDER DATE: ' . htmlspecialchars(date('d/m/Y', strtotime($row['invoice_date']))) . '<br>';
-                echo 'TIME PASSED: ' . htmlspecialchars($timePassed) . '</div>';
+              echo 'TIME PASSED: ' . htmlspecialchars($timePassed) . '</div>';
                 echo '<div class="order-serial">' . $groupSerial . '</div>';
                 echo '</th></tr>';
                 echo '<tr class="order-detail-row order-items-heading" data-group="' . $groupToken . '"><th style="width:50px;"></th><th>Drinks</th><th style="width:70px;" class="text-center">Price</th><th style="width:60px;" class="text-center">Qty</th></tr>';
@@ -657,9 +672,10 @@ $res = mysqli_query($c, $sql);
                 $particulars = isset($row['particulars']) ? (string)$row['particulars'] : '';
                 $qty = isset($row['quantity']) ? (float)$row['quantity'] : 0;
                 $price = isset($row['price']) ? (float)$row['price'] : 0;
+                $statusLabel = $isPending ? '' : ' <small class="text-success">(Approved)</small>';
                 echo '<tr class="order-detail-row order-item-row" data-order="' . $orderId . '" data-group="' . $lastGroupToken . '">';
                 echo '<td><div><input type="checkbox" class="order-item-check" name="bulk_item_ids[]" value="' . $itemId . '" data-order="' . $orderId . '" data-group="' . $lastGroupToken . '"' . (!$isPending ? ' disabled' : '') . '> <a href="#" class="has-checkbox">' . (int)$groupItemSerial++ . '</a></div></td>';
-                echo '<td>' . htmlspecialchars($particulars ?: '—') . '</td>';
+                echo '<td>' . htmlspecialchars($particulars ?: '—') . $statusLabel . '</td>';
                 echo '<td class="text-center"><a href="#">' . number_format($price, 2) . '</a></td>';
                 if ($isPending) {
                   echo '<td class="text-center"><button type="button" class="order-qty-edit" data-item-id="' . $itemId . '" data-quantity="' . (int)$qty . '" aria-label="Edit quantity for item ' . $itemId . '" title="Click to edit quantity">' . (int)$qty . '</button></td>';
