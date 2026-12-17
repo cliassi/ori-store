@@ -204,13 +204,12 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 			$selectedTemplateIds = array_values(array_unique($selectedTemplateIds));
 			$hasSelectedTemplate = !empty($selectedTemplateIds);
 
-			if ($notificationAction === 'enable' && !$hasSelectedTemplate) {
-				$notificationSettingsMessage = 'Select at least one notification template before turning notifications on.';
-			} elseif (!$eligibleTemplatesByRole && $notificationAction !== 'disable') {
+			if (!$eligibleTemplatesByRole && $notificationAction !== 'disable') {
 				$notificationSettingsMessage = 'This user has no assigned role for saving notification settings.';
 			} else {
 				$transactionStarted = false;
 				$savedTemplateStates = array();
+				$savedSettingCount = 0;
 				try {
 					$transactionStarted = $c->begin_transaction();
 					if (!$transactionStarted) {
@@ -244,6 +243,7 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 								if (!$saveSetting->execute()) {
 									throw new RuntimeException('Could not save a notification template selection: ' . $saveSetting->error);
 								}
+								$savedSettingCount++;
 								$savedTemplateStates[$roleId][$templateId] = $isEnabled === 1;
 							}
 						}
@@ -274,18 +274,19 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 					if ($notificationAction === 'disable') {
 						$notificationSettingsMessage = 'Notifications turned off. Your template selections were preserved.';
 					} elseif (!$hasSelectedTemplate) {
-						$notificationSettingsMessage = 'No templates selected. Notifications are now turned off.';
+						$notificationSettingsMessage = 'No templates selected. Saved '
+							. $savedSettingCount . ' template settings; notifications remain off.';
 					} else {
-						$notificationSettingsMessage = $notificationAction === 'enable'
-							? 'Notifications turned on and template selections saved.'
-							: 'Notification template selections saved.';
+						$notificationSettingsMessage = ($notificationAction === 'enable' ? 'Notifications turned on. ' : '')
+							. 'Saved ' . $savedSettingCount . ' template settings across '
+							. count($eligibleTemplatesByRole) . ' assigned role(s).';
 					}
 				} catch (Throwable $error) {
 					if ($transactionStarted) {
 						$c->rollback();
 					}
 					error_log('Could not save user notification settings: ' . $error->getMessage());
-					$notificationSettingsMessage = 'Could not save notification settings. Check the server error log.';
+					$notificationSettingsMessage = 'Save failed: ' . $error->getMessage();
 				}
 			}
 		}
