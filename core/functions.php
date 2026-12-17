@@ -183,7 +183,9 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
         'collected_order' => 'Collected Order',
         'completed_delivery_order' => 'Completed Delivery Order',
     ];
-    $databaseTemplateName = $templateNames[$templateName] ?? $templateName;
+    $databaseTemplateName = isset($templateNames[$templateName])
+        ? $templateNames[$templateName]
+        : $templateName;
 
     try {
         $users = R::getAll(
