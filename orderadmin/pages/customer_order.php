@@ -135,6 +135,13 @@ if (isset($post) && !empty($post->bulk_approve)) {
                         error_log('Bulk order approval push failed: ' . $error->getMessage());
                     }
                 }
+                if (function_exists('orderadminNotifyUsersForTemplate')) {
+                    orderadminNotifyUsersForTemplate(
+                        'assigned_order',
+                        "Customer order #{$orderId} has been assigned.",
+                        'Order Assigned'
+                    );
+                }
                 $bulkApprovedOrders++;
             }
         }
@@ -283,6 +290,13 @@ if ($approveId) {
             }
         } else {
             error_log('Order approved, but no customer push sender is loaded.');
+        }
+        if (function_exists('orderadminNotifyUsersForTemplate')) {
+            orderadminNotifyUsersForTemplate(
+                'assigned_order',
+                "Customer order #{$id} has been assigned.",
+                'Order Assigned'
+            );
         }
     }
 

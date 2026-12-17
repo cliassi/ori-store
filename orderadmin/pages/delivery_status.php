@@ -47,6 +47,11 @@ if (isset($post->deliver)) {
       'Your items have been delivered.',
       'Items Delivered'
     );
+    orderadminNotifyUsersForTemplate(
+      'completed_delivery_order',
+      'An order delivery has been completed.',
+      'Delivery Completed'
+    );
     orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
       $deliveredIids,
       'The items assigned to you have been delivered.',

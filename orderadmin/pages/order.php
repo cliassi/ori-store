@@ -59,6 +59,11 @@ if(isset($post->assign) && nn($post->delivery_staff)){
       "Your order has been assigned to {$deliveryStaff} for delivery.",
       'Delivery Assigned'
     );
+    orderadminNotifyUsersForTemplate(
+      'customer_pending_order',
+      'A customer order is pending delivery processing.',
+      'Customer Order Pending'
+    );
     redir("?page=order&uid=" . uid() . "&assigned=1");
   } else {
     redir("?page=order&uid=" . uid());

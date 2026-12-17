@@ -1040,13 +1040,13 @@ if ($mobileLogoutMessage !== '') {
 					if (typeof payload.selected === 'boolean') {
 						var selectedText = payload.selected ? 'Yes' : 'No';
 						var selectedLabel = modal.querySelector('[data-notification-selected]');
-						var trigger = document.querySelector('[data-notification-open="' + modal.id + '"]');
+						var triggers = document.querySelectorAll('[data-notification-open="' + modal.id + '"]');
 						if (selectedLabel) {
 							selectedLabel.textContent = selectedText;
 						}
-						if (trigger) {
+						triggers.forEach(function (trigger) {
 							trigger.textContent = selectedText;
-						}
+						});
 					}
 					if (typeof payload.master_enabled === 'boolean') {
 						var masterLabel = modal.querySelector('[data-notification-master]');
@@ -1096,6 +1096,7 @@ if ($mobileLogoutMessage !== '') {
 					if (message) {
 						message.textContent = result.payload.message;
 					}
+					window.setTimeout(closeModal, 400);
 				}).catch(function (error) {
 					if (message) {
 						message.hidden = false;

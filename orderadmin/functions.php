@@ -123,7 +123,7 @@ function orderadminNotifyCustomer($customerId, $message, $title = 'ORI : Custome
     }
 }
 
-function orderadminNotifyDeliveryStaffUser($userId, $message, $title = 'ORI : Delivery Assignment')
+function orderadminNotifyAppUser($userId, $message, $title = 'ORI : Order Update')
 {
     $userId = (int) $userId;
     if ($userId <= 0) {
@@ -136,7 +136,7 @@ function orderadminNotifyDeliveryStaffUser($userId, $message, $title = 'ORI : De
             ['a', $userId]
         );
         if (!$subscriptions) {
-            error_log("No push subscription found for delivery staff user {$userId}.");
+            error_log("No push subscription found for app user {$userId}.");
             logPushDeliveryAttempt('a', $userId, null, $title, $message, 'no_subscription');
             return false;
         }
@@ -153,8 +153,50 @@ function orderadminNotifyDeliveryStaffUser($userId, $message, $title = 'ORI : De
         }
         return count($results) === 1 ? $results[0] : $results;
     } catch (Throwable $error) {
-        error_log("Could not notify delivery staff user {$userId}: " . $error->getMessage());
+        error_log("Could not notify app user {$userId}: " . $error->getMessage());
         logPushDeliveryAttempt('a', $userId, null, $title, $message, 'lookup_error', null, null, $error->getMessage());
+        return false;
+    }
+}
+
+function orderadminNotifyDeliveryStaffUser($userId, $message, $title = 'ORI : Delivery Assignment')
+{
+    return orderadminNotifyAppUser($userId, $message, $title);
+}
+
+function orderadminNotifyUsersForTemplate($templateName, $message, $title = 'ORI : Order Update')
+{
+    $templateName = trim((string) $templateName);
+    if ($templateName === '') {
+        return 0;
+    }
+
+    try {
+        $users = R::getAll(
+            'SELECT DISTINCT u.id
+             FROM sys_user u
+             INNER JOIN user_notification_setting uns
+               ON uns.user_id = u.id
+              AND uns.is_enabled = 1
+             INNER JOIN sys_user_role ur
+               ON ur.ur_user_id = uns.user_id
+              AND ur.ur_role_id = uns.role_id
+             INNER JOIN notification_template nt
+               ON nt.id = uns.template_id
+              AND nt.name = ?
+             WHERE u.order_notification = 1',
+            [$templateName]
+        );
+
+        $notified = 0;
+        foreach ($users as $user) {
+            if (orderadminNotifyAppUser($user['id'], $message, $title) !== false) {
+                $notified++;
+            }
+        }
+        return $notified;
+    } catch (Throwable $error) {
+        error_log("Could not notify users for template '{$templateName}': " . $error->getMessage());
         return false;
     }
 }

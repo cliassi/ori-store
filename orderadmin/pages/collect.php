@@ -211,6 +211,11 @@ if (isset($post->collect)) {
         'Your items have been collected and are out for delivery.',
         'Out for Delivery'
       );
+      orderadminNotifyUsersForTemplate(
+        'collected_order',
+        'Customer order items have been collected and are out for delivery.',
+        'Order Collected'
+      );
       orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
         $selectedIids,
         'The items assigned to you have been collected and are out for delivery.',
