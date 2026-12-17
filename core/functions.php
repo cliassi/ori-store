@@ -171,26 +171,14 @@ function sendPushToUser($userId, $message, $title = "ORI : Order Update")
 
 function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Order Update")
 {
+    // Keep the existing signature; recipients are gated by the master flag only.
     $templateName = trim((string) $templateName);
-    if ($templateName === '') {
-        return 0;
-    }
 
     try {
         $users = R::getAll(
             'SELECT DISTINCT u.id
              FROM sys_user u
-             INNER JOIN user_notification_setting uns
-               ON uns.user_id = u.id
-              AND uns.is_enabled = 1
-             INNER JOIN sys_user_role ur
-               ON ur.ur_user_id = uns.user_id
-              AND ur.ur_role_id = uns.role_id
-             INNER JOIN notification_template nt
-               ON nt.id = uns.template_id
-              AND nt.name = ?
-             WHERE u.order_notification = 1',
-            [$templateName]
+             WHERE u.order_notification = 1'
         );
 
         if (!$users) {
@@ -203,9 +191,9 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
                 'no_recipients',
                 null,
                 null,
-                "No enabled user setting matched template '{$templateName}'."
+                'No users have order_notification enabled.'
             );
-            error_log("No opted-in app users found for notification template '{$templateName}'.");
+            error_log('No app users have order_notification enabled.');
             return 0;
         }
 
