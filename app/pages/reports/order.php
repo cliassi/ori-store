@@ -228,12 +228,22 @@ if(isset($post->save_delivery)){
     $salesmans = toA('salesman');
     
     $query = "SELECT * FROM (
-    SELECT IFNULL(ii.delivery_date,i.invoice_date) dd, i.*, invoiceItems(i.id) particulars, 
-        SUM(ii.quantity) quantity, SUM(ii.quantity*ii.price) total, SUM(ii.quantity*(ii.price-ii.cost)) profit, SUM(ii.quantity*(ii.cost)) cost FROM invoice i
+    SELECT IFNULL(ii.delivery_date,i.invoice_date) dd, i.*,
+        (SELECT GROUP_CONCAT(CONCAT('<div class=order-item>',
+          COALESCE(NULLIF(line_item.description,''), NULLIF(line_item.name,''), NULLIF(line_product.name,''), NULLIF(line_variance.particulars,''), ''),
+          ' <span class=item-price>(', IFNULL(line_item.price,0), ' X <span class=item-qty>', line_item.quantity,
+          '</span> = ', (line_item.quantity*IFNULL(line_item.price,0)), ')</span></div>') SEPARATOR ' ')
+         FROM invoice_item line_item
+         LEFT JOIN product_variance line_variance ON line_variance.id=line_item.product_variance_id
+         LEFT JOIN product line_product ON line_product.id=line_variance.product_id
+         WHERE line_item.invoice_id=i.id) particulars,
+        SUM(ii.quantity) quantity, SUM(ii.quantity*ii.price) total,
+        SUM(ii.quantity*(IFNULL(ii.price,0)-COALESCE(ii.cost,pv.cost,0))) profit,
+        SUM(ii.quantity*COALESCE(ii.cost,pv.cost,0)) cost FROM invoice i
       INNER JOIN invoice_item ii ON i.id=ii.invoice_id 
       INNER JOIN customer c ON c.id=i.customer_id 
       INNER JOIN product_variance pv ON pv.id=ii.product_variance_id 
-      INNER JOIN product p ON p.id=pv.product_id AND ii.product_id=p.id 
+      INNER JOIN product p ON p.id=pv.product_id
       INNER JOIN product_category pc ON p.product_category_id=pc.id 
       LEFT JOIN city ON c.city=city.name 
       WHERE ".($prod ? "p.id = $prod AND " : "")." ".($pv ? "pv.id = $pv AND " : "")." (c.branch_id=$branch_id OR c.branch_id IS NULL) AND (i.invoice_date BETWEEN '$d' AND '$t') ".($sm ? "AND ii.delivery_staff='$sm'":"")." GROUP BY i.id) a ORDER BY id";
