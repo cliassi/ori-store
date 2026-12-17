@@ -127,7 +127,7 @@ if (isset($post->bulk_action)) {
       continue;
     }
 
-    $itemsBeans = R::findAll('customer_order_item', ' customer_order_id = ? ', [$selectedOrderId]);
+    $itemsBeans = R::find('customer_order_item', ' customer_order_id = ? ', [$selectedOrderId]);
     $orderTotal = 0;
     foreach ($itemsBeans as $item) {
       $orderTotal += (float)$item->quantity * (float)$item->price;
@@ -243,7 +243,7 @@ if(isset($post->approve_id)){
   // Fetch the order and items
   $orderBean = R::load('customer_order', $approve_id);
   if ($orderBean && $orderBean->id && !in_array(strtolower((string)$orderBean->status), ['approved', 'ordered'], true)) {
-    $itemsBeans = R::findAll('customer_order_item', ' customer_order_id = ? ', [$approve_id]);
+    $itemsBeans = R::find('customer_order_item', ' customer_order_id = ? ', [$approve_id]);
     $orderTotal = 0;
     foreach ($itemsBeans as $item) {
       $orderTotal += (float)$item->quantity * (float)$item->price;

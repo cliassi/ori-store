@@ -75,20 +75,26 @@ elseif (isset($post->deliver)) {
   }
 
   if ($deliveredIids) {
+    $productList = formatOrderNotificationProductNames(getInvoiceItemProductNames($deliveredIids));
+    if ($productList === '') {
+      $productList = count($deliveredIids) . ' delivered items';
+    }
     sendCustomerPushForInvoiceItems(
       $deliveredIids,
       'Your items have been delivered.',
-      'Items Delivered'
+      'Items Delivered',
+      true
     );
     sendPushToUsersForTemplate(
       'completed_delivery_order',
-      'An order delivery has been completed.',
+      "Delivery completed for: {$productList}.",
       'Delivery Completed'
     );
     sendPushToAssignedDeliveryStaffForInvoiceItems(
       $deliveredIids,
       'The items assigned to you have been delivered.',
-      'Delivery Completed'
+      'Delivery Completed',
+      true
     );
   }
 
@@ -114,11 +120,6 @@ elseif (isset($post->deliver)) {
 <style type="text/css">
   th {
     text-align: left;
-  }
-
-  td span {
-    /* display: inline-block; */
-    /*        border: solid 1px #ccc;*/
   }
 
   /* th span:nth-child(n+0) {

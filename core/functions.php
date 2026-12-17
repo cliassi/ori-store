@@ -333,7 +333,12 @@ function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery 
     }
 }
 
-function sendPushToAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $message, $title = "ORI : Delivery Update")
+function sendPushToAssignedDeliveryStaffForInvoiceItems(
+    $invoiceItemIds,
+    $message,
+    $title = "ORI : Delivery Update",
+    $includeProductNames = false
+)
 {
     $invoiceItemIds = array_values(array_unique(array_filter(
         array_map('intval', (array) $invoiceItemIds),
@@ -366,6 +371,43 @@ function sendPushToAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $messag
             $invoiceItemIds
         );
 
+        $productNamesByUser = [];
+        if ($includeProductNames) {
+            try {
+                $productRows = R::getAll(
+                    "SELECT
+                        (
+                            SELECT ss.user_id
+                            FROM staff_salary ss
+                            WHERE ss.category = 'Delivery Staff'
+                              AND ss.name = TRIM(ii.assigned_to)
+                              AND ss.user_id IS NOT NULL
+                            ORDER BY ss.id DESC
+                            LIMIT 1
+                        ) AS user_id,
+                        COALESCE(NULLIF(TRIM(ii.name), ''), p.name) AS product_name
+                     FROM invoice_item ii
+                     LEFT JOIN product_variance pv ON pv.id = ii.product_variance_id
+                     LEFT JOIN product p ON p.id = COALESCE(NULLIF(ii.product_id, 0), pv.product_id)
+                     WHERE ii.id IN ($placeholders)
+                       AND ii.assigned_to IS NOT NULL
+                       AND TRIM(ii.assigned_to) <> ''",
+                    $invoiceItemIds
+                );
+                foreach ($productRows as $productRow) {
+                    $userId = (int) $productRow['user_id'];
+                    $productName = isset($productRow['product_name'])
+                        ? trim((string) $productRow['product_name'])
+                        : '';
+                    if ($userId > 0 && $productName !== '') {
+                        $productNamesByUser[$userId][] = $productName;
+                    }
+                }
+            } catch (Throwable $error) {
+                error_log('Could not load assigned product names for delivery staff: ' . $error->getMessage());
+            }
+        }
+
         $sent = 0;
         $notifiedUserIds = [];
         foreach ($staffRows as $staffRow) {
@@ -379,7 +421,14 @@ function sendPushToAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $messag
             }
             $notifiedUserIds[$userId] = true;
 
-            if (sendPushToUser($userId, $message, $title) !== false) {
+            $staffMessage = $message;
+            if ($includeProductNames && isset($productNamesByUser[$userId])) {
+                $productList = formatOrderNotificationProductNames($productNamesByUser[$userId]);
+                if ($productList !== '') {
+                    $staffMessage = rtrim(rtrim($staffMessage), '.') . ' Products: ' . $productList . '.';
+                }
+            }
+            if (sendPushToUser($userId, $staffMessage, $title) !== false) {
                 $sent++;
             }
         }

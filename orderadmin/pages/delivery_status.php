@@ -42,20 +42,28 @@ if (isset($post->deliver)) {
   }
 
   if ($deliveredIids) {
+    $productList = orderadminFormatNotificationProductNames(
+      orderadminGetInvoiceItemProductNames($deliveredIids)
+    );
+    if ($productList === '') {
+      $productList = count($deliveredIids) . ' delivered items';
+    }
     orderadminNotifyInvoiceItemCustomers(
       $deliveredIids,
       'Your items have been delivered.',
-      'Items Delivered'
+      'Items Delivered',
+      true
     );
     orderadminNotifyUsersForTemplate(
       'completed_delivery_order',
-      'An order delivery has been completed.',
+      "Delivery completed for: {$productList}.",
       'Delivery Completed'
     );
     orderadminNotifyAssignedDeliveryStaffForInvoiceItems(
       $deliveredIids,
       'The items assigned to you have been delivered.',
-      'Delivery Completed'
+      'Delivery Completed',
+      true
     );
   }
 
