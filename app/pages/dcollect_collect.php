@@ -50,10 +50,12 @@ if(isset($post->delivery_staff) && isset($post->assign)){
       if ($productList === '') {
         $productList = count($selectedIids) . ' selected items';
       }
+      $deliveryStaffUserId = getDeliveryStaffAppUserId($deliveryStaff);
       sendPushToDeliveryStaff(
         $deliveryStaff,
         "You have been assigned these products for delivery: {$productList}.",
-        'New Delivery Assignment'
+        'New Delivery Assignment',
+        $deliveryStaffUserId
       );
       sendCustomerPushForInvoiceItems(
         $selectedIids,
@@ -63,7 +65,8 @@ if(isset($post->delivery_staff) && isset($post->assign)){
       sendPushToUsersForTemplate(
         'assigned_order',
         "Items assigned to {$deliveryStaff} for delivery: {$productList}.",
-        'Order Assigned'
+        'Order Assigned',
+        [$deliveryStaffUserId]
       );
     }
     redir("?assigned=1");

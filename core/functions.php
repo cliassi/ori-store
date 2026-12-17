@@ -169,7 +169,12 @@ function sendPushToUser($userId, $message, $title = "ORI : Order Update")
     }
 }
 
-function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Order Update")
+function sendPushToUsersForTemplate(
+    $templateName,
+    $message,
+    $title = "ORI : Order Update",
+    $excludedUserIds = []
+)
 {
     $templateName = trim((string) $templateName);
     if ($templateName === '') {
@@ -217,9 +222,19 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
             return 0;
         }
 
+        $excludedUserIds = array_fill_keys(array_values(array_filter(
+            array_map('intval', (array) $excludedUserIds),
+            function ($userId) {
+                return $userId > 0;
+            }
+        )), true);
         $notified = 0;
         foreach ($users as $user) {
-            if (sendPushToUser($user['id'], $message, $title) !== false) {
+            $userId = (int) $user['id'];
+            if (isset($excludedUserIds[$userId])) {
+                continue;
+            }
+            if (sendPushToUser($userId, $message, $title) !== false) {
                 $notified++;
             }
         }
@@ -305,15 +320,15 @@ function formatOrderNotificationProductNames($productNames, $limit = 12)
     return $formattedNames;
 }
 
-function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery Assignment")
+function getDeliveryStaffAppUserId($staffName)
 {
     $staffName = trim((string) $staffName);
     if ($staffName === '') {
-        return false;
+        return 0;
     }
 
     try {
-        $userId = (int) R::getCell(
+        return (int) R::getCell(
             "SELECT user_id
              FROM staff_salary
              WHERE category = 'Delivery Staff' AND name = ? AND user_id IS NOT NULL
@@ -321,6 +336,26 @@ function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery 
              LIMIT 1",
             [$staffName]
         );
+    } catch (Throwable $error) {
+        error_log("Could not look up app user for delivery staff '{$staffName}': " . $error->getMessage());
+        return 0;
+    }
+}
+
+function sendPushToDeliveryStaff(
+    $staffName,
+    $message,
+    $title = "ORI : Delivery Assignment",
+    $userId = null
+)
+{
+    $staffName = trim((string) $staffName);
+    if ($staffName === '') {
+        return false;
+    }
+
+    try {
+        $userId = $userId === null ? getDeliveryStaffAppUserId($staffName) : (int) $userId;
         if ($userId <= 0) {
             error_log("No app user is linked to delivery staff '{$staffName}'.");
             return false;

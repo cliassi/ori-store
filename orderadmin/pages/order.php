@@ -55,10 +55,12 @@ if(isset($post->assign) && nn($post->delivery_staff)){
     if ($productList === '') {
       $productList = count($selectedIids) . ' selected items';
     }
+    $deliveryStaffUserId = orderadminGetDeliveryStaffUserId($deliveryStaff);
     orderadminNotifyDeliveryStaff(
       $deliveryStaff,
       "You have been assigned these products for delivery: {$productList}.",
-      'New Delivery Assignment'
+      'New Delivery Assignment',
+      $deliveryStaffUserId
     );
     orderadminNotifyInvoiceItemCustomers(
       $selectedIids,
@@ -69,7 +71,8 @@ if(isset($post->assign) && nn($post->delivery_staff)){
     orderadminNotifyUsersForTemplate(
       'assigned_order',
       "Items assigned to {$deliveryStaff} for delivery: {$productList}.",
-      'Order Assigned'
+      'Order Assigned',
+      [$deliveryStaffUserId]
     );
     redir("?page=order&uid=" . uid() . "&assigned=1");
   } else {
