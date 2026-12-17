@@ -13,10 +13,20 @@ $notificationSchemaReady = false;
 $notificationTemplates = array();
 $notificationSettings = array();
 $notificationRolesByUser = array();
-$notificationTemplateKeysByRole = array(
-	'Delivery Staff' => array('assigned_order'),
-	'Store Staff' => array('customer_pending_order', 'collected_order', 'completed_delivery_order')
-);
+$notificationRoleNamesById = array();
+$notificationTemplateMatchesRole = function ($template, $role) {
+	$templateRoles = array_map('trim', explode(',', (string) $template['role']));
+	foreach ($templateRoles as $templateRole) {
+		if ($templateRole !== '' && ctype_digit($templateRole)) {
+			if ((int) $templateRole === (int) $role['role_id']) {
+				return true;
+			}
+		} elseif ($templateRole !== '' && strcasecmp($templateRole, (string) $role['role_name']) === 0) {
+			return true;
+		}
+	}
+	return false;
+};
 
 if (isset($_SESSION[$mobileLogoutFlashKey])) {
 	$mobileLogoutMessage = (string) $_SESSION[$mobileLogoutFlashKey];
@@ -61,7 +71,7 @@ if ((int) uid() === 1) {
 
 			if ($notificationSchemaReady) {
 				$templateResult = $c->query(
-					'SELECT id, template_key, name, message FROM notification_template ORDER BY name, id'
+					'SELECT id, name, message, `role` FROM notification_template ORDER BY name, id'
 				);
 				$settingsResult = $c->query(
 					'SELECT user_id, role_id, template_id, is_enabled FROM user_notification_setting'
@@ -72,9 +82,9 @@ if ((int) uid() === 1) {
 				while ($template = $templateResult->fetch_assoc()) {
 					$notificationTemplates[] = array(
 						'id' => (int) $template['id'],
-						'template_key' => (string) $template['template_key'],
 						'name' => (string) $template['name'],
-						'message' => (string) $template['message']
+						'message' => (string) $template['message'],
+						'role' => (string) $template['role']
 					);
 				}
 				while ($setting = $settingsResult->fetch_assoc()) {
@@ -93,8 +103,10 @@ if ((int) uid() === 1) {
 			);
 			if ($roleResult) {
 				while ($role = $roleResult->fetch_assoc()) {
+					$roleId = (int) $role['role_id'];
+					$notificationRoleNamesById[$roleId] = (string) $role['role_name'];
 					$notificationRolesByUser[(int) $role['user_id']][] = array(
-						'role_id' => (int) $role['role_id'],
+						'role_id' => $roleId,
 						'role_name' => (string) $role['role_name']
 					);
 				}
@@ -167,12 +179,9 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 			foreach (isset($notificationRolesByUser[$notificationSettingsTargetUserId])
 				? $notificationRolesByUser[$notificationSettingsTargetUserId]
 				: array() as $role) {
-				$roleKeys = isset($notificationTemplateKeysByRole[$role['role_name']])
-					? $notificationTemplateKeysByRole[$role['role_name']]
-					: array();
 				$roleTemplates = array();
 				foreach ($notificationTemplates as $template) {
-					if (in_array($template['template_key'], $roleKeys, true)) {
+					if ($notificationTemplateMatchesRole($template, $role)) {
 						$roleTemplates[] = $template;
 					}
 				}
@@ -190,7 +199,7 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 			$selectedTemplatesByRole = array();
 			$hasSelectedTemplate = false;
 			foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
-				$rawIds = isset($postedTemplates[$roleId]) && is_array($postedTemplates[$roleId])
+				$rawSelections = isset($postedTemplates[$roleId]) && is_array($postedTemplates[$roleId])
 					? $postedTemplates[$roleId]
 					: array();
 				$allowedTemplateIds = array();
@@ -198,14 +207,15 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 					$allowedTemplateIds[] = (int) $template['id'];
 				}
 				$selectedIds = array();
-				foreach ($rawIds as $rawId) {
-					if (!is_scalar($rawId)) {
+				foreach ($rawSelections as $rawTemplateId => $rawEnabled) {
+					if (!is_scalar($rawTemplateId) || !is_scalar($rawEnabled)) {
 						continue;
 					}
-					$templateId = filter_var($rawId, FILTER_VALIDATE_INT);
+					$templateId = filter_var($rawTemplateId, FILTER_VALIDATE_INT);
 					if (
 						$templateId !== false
 						&& $templateId > 0
+						&& (string) $rawEnabled === '1'
 						&& in_array((int) $templateId, $allowedTemplateIds, true)
 					) {
 						$selectedIds[] = (int) $templateId;
@@ -230,7 +240,7 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 						throw new RuntimeException('Could not start the notification settings transaction.');
 					}
 
-					if ($notificationAction !== 'disable') {
+					if ($notificationAction !== 'disable' && $notificationSchemaReady) {
 						$saveSetting = $c->prepare(
 							'INSERT INTO user_notification_setting (user_id, role_id, template_id, is_enabled)
 							 VALUES (?, ?, ?, ?)
@@ -243,11 +253,10 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 						foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
 							foreach ($roleGroup['templates'] as $template) {
 								$templateId = (int) $template['id'];
-								$isEnabled = in_array(
-									$templateId,
-									$selectedTemplatesByRole[$roleId],
-									true
-								) ? 1 : 0;
+								$isEnabled = $notificationAction !== 'disable'
+									&& in_array($templateId, $selectedTemplatesByRole[$roleId], true)
+									? 1
+									: 0;
 								$saveSetting->bind_param(
 									'iiii',
 									$notificationSettingsTargetUserId,
@@ -519,18 +528,15 @@ while ($user = mysqli_fetch_object($users)) {
 	print "<td>$user->u_pin</td>";
 	print "<td>$user->pass</td>";
 	$userId = (int) $user->id;
-	$notificationEnabled = (int) $user->order_notification === 1;
-	$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
+	$masterNotificationEnabled = (int) $user->order_notification === 1;
 	$notificationModalId = 'notification-modal-' . $userId;
 	$notificationGroups = array();
+	$notificationEnabled = false;
 	if ($notificationSchemaReady && isset($notificationRolesByUser[$userId])) {
 		foreach ($notificationRolesByUser[$userId] as $role) {
-			$roleKeys = isset($notificationTemplateKeysByRole[$role['role_name']])
-				? $notificationTemplateKeysByRole[$role['role_name']]
-				: array();
 			$roleTemplates = array();
 			foreach ($notificationTemplates as $template) {
-				if (in_array($template['template_key'], $roleKeys, true)) {
+				if ($notificationTemplateMatchesRole($template, $role)) {
 					$roleTemplates[] = $template;
 				}
 			}
@@ -543,6 +549,17 @@ while ($user = mysqli_fetch_object($users)) {
 			}
 		}
 	}
+	foreach ($notificationGroups as $group) {
+		$roleId = (int) $group['role_id'];
+		foreach ($group['templates'] as $template) {
+			$templateId = (int) $template['id'];
+			if (!empty($notificationSettings[$userId][$roleId][$templateId])) {
+				$notificationEnabled = true;
+				break 2;
+			}
+		}
+	}
+	$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
 
 	print "<td class='text-center'>";
 	if ((int) uid() === 1) {
@@ -550,7 +567,7 @@ while ($user = mysqli_fetch_object($users)) {
 		print "<div id='$notificationModalId' class='notification-modal' hidden>";
 		print "<div class='notification-modal-backdrop' data-notification-close></div>";
 		print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='notification-title-$userId' tabindex='-1'>";
-		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Master setting: " . ($notificationEnabled ? 'Enabled' : 'Disabled') . "</p></div>";
+		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Selected: " . ($notificationEnabled ? 'Yes' : 'No') . " - Master: " . ($masterNotificationEnabled ? 'On' : 'Off') . "</p></div>";
 		print "<button type='button' class='notification-close' data-notification-close aria-label='Close notification settings'>&times;</button></header>";
 
 		if ($notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== '') {
@@ -560,35 +577,50 @@ while ($user = mysqli_fetch_object($users)) {
 		if (!$notificationSchemaReady) {
 			print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
 		} elseif (!$notificationGroups) {
-			print "<p class='notification-empty'>No notification templates are configured for this user's roles. Check the template seed rows and role keys.</p>";
+			print "<p class='notification-empty'>No notification templates are configured for this user's roles. Check the template rows and role values.</p>";
 		} else {
 			print "<form method='post' class='notification-settings-form'>";
 			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
 			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
 			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+			print "<table class='notification-template-list'><tbody>";
 			foreach ($notificationGroups as $group) {
 				$roleId = (int) $group['role_id'];
-				print "<fieldset class='notification-role-group'><legend>" . htmlspecialchars($group['role_name'], ENT_QUOTES, 'UTF-8') . "</legend>";
 				foreach ($group['templates'] as $template) {
 					$templateId = (int) $template['id'];
 					$checked = !empty($notificationSettings[$userId][$roleId][$templateId]) ? ' checked' : '';
-					print "<label class='notification-template-option'>";
-					print "<input type='checkbox' name='notification_templates[$roleId][]' value='$templateId'$checked>";
-					print "<span><strong>" . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</strong><small>" . htmlspecialchars($template['message'], ENT_QUOTES, 'UTF-8') . "</small></span>";
-					print "</label>";
+					$radioName = "notification_templates[$roleId][$templateId]";
+					$radioId = "notification-radio-$userId-$roleId-$templateId";
+					$templateRoleLabel = trim((string) $template['role']);
+					if ($templateRoleLabel === '') {
+						$templateRoleLabel = $group['role_name'];
+					} elseif (
+						ctype_digit($templateRoleLabel)
+						&& isset($notificationRoleNamesById[(int) $templateRoleLabel])
+					) {
+						$templateRoleLabel = $notificationRoleNamesById[(int) $templateRoleLabel];
+					}
+					print "<tr>";
+					print "<td class='notification-template-name'><strong>" . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</strong><small>" . htmlspecialchars($template['message'], ENT_QUOTES, 'UTF-8') . "</small></td>";
+					print "<td class='notification-template-choice'><label for='$radioId'><input id='$radioId' type='radio' class='notification-template-radio' name='$radioName' value='1'$checked><span class='sr-only'>Enable " . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</span></label></td>";
+					print "<td class='notification-template-role'>" . htmlspecialchars($templateRoleLabel, ENT_QUOTES, 'UTF-8') . "</td>";
+					print "</tr>";
 				}
-				print "</fieldset>";
 			}
+			print "</tbody></table>";
 			print "<footer class='notification-dialog-actions'>";
-			if ($notificationEnabled) {
+			if ($masterNotificationEnabled) {
 				print "<button type='submit' name='notification_action' value='save' class='notification-save'>Save changes</button>";
 				print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button>";
 			} else {
 				print "<button type='submit' name='notification_action' value='enable' class='notification-save'>Turn on and save</button>";
+				if ($masterNotificationEnabled) {
+					print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button>";
+				}
 			}
 			print "</footer></form>";
 		}
-		if ((!$notificationSchemaReady || !$notificationGroups) && $notificationEnabled) {
+		if ((!$notificationSchemaReady || !$notificationGroups) && $masterNotificationEnabled) {
 			print "<form method='post' class='notification-settings-form notification-disable-form'>";
 			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
 			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
@@ -726,41 +758,48 @@ if ($mobileLogoutMessage !== '') {
 		background: #eff6ff;
 		color: #1d4ed8;
 	}
-	.notification-role-group {
-		margin: 0 0 14px;
-		padding: 12px;
-		border: 1px solid #e2e8f0;
-		border-radius: 8px;
+	.notification-template-list {
+		width: 100%;
+		border-collapse: collapse;
+		table-layout: fixed;
 	}
-	.notification-role-group legend {
-		padding: 0 6px;
-		color: #334155;
-		font-size: 13px;
-		font-weight: 700;
+	.notification-template-list td {
+		padding: 9px 10px;
+		border: 1px solid #334155;
+		vertical-align: middle;
 	}
-	.notification-template-option {
-		display: flex;
-		align-items: flex-start;
-		gap: 8px;
-		padding: 10px 0;
-		border-top: 1px solid #eef1f5;
-		font-size: 13px;
+	.notification-template-name {
+		width: 48%;
+		font-size: 16px;
 	}
-	.notification-template-option:first-of-type {
-		border-top: 0;
-	}
-	.notification-template-option input {
-		margin: 2px 0 0;
-		accent-color: #2563eb;
-	}
-	.notification-template-option span {
-		display: flex;
-		flex-direction: column;
-		gap: 3px;
-	}
-	.notification-template-option small {
+	.notification-template-name small {
+		display: block;
+		margin-top: 3px;
 		color: #64748b;
 		font-size: 12px;
+	}
+	.notification-template-choice {
+		width: 10%;
+		text-align: center;
+	}
+	.notification-template-choice label {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		margin: 0;
+		cursor: pointer;
+	}
+	.notification-template-radio {
+		width: 19px;
+		height: 19px;
+		margin: 0;
+		accent-color: #2563eb;
+		cursor: pointer;
+	}
+	.notification-template-role {
+		width: 42%;
+		color: #8a8f98;
+		text-align: center;
 	}
 	.notification-dialog-actions {
 		display: flex;
@@ -864,7 +903,50 @@ if ($mobileLogoutMessage !== '') {
 			activeTrigger = null;
 		}
 
+		function radioForTarget(target) {
+			if (!target || !target.closest) {
+				return null;
+			}
+			var radio = target.closest('input.notification-template-radio');
+			if (radio) {
+				return radio;
+			}
+			var label = target.closest('.notification-template-choice label');
+			return label ? label.querySelector('input.notification-template-radio') : null;
+		}
+
+		function rememberRadioState(event) {
+			var radio = radioForTarget(event.target);
+			if (radio) {
+				radio.dataset.wasChecked = radio.checked ? '1' : '0';
+			}
+		}
+
+		document.addEventListener('pointerdown', rememberRadioState);
+		document.addEventListener('mousedown', rememberRadioState);
+		document.addEventListener('touchstart', rememberRadioState);
+
+		document.addEventListener('keydown', function (event) {
+			if (event.key === ' ' || event.key === 'Enter') {
+				var radio = radioForTarget(document.activeElement);
+				if (radio) {
+					radio.dataset.wasChecked = radio.checked ? '1' : '0';
+				}
+			}
+		});
+
 		document.addEventListener('click', function (event) {
+			var radio = radioForTarget(event.target);
+			if (radio && activeModal && activeModal.contains(radio)) {
+				event.preventDefault();
+				var shouldSelect = radio.dataset.wasChecked !== '1';
+				window.setTimeout(function () {
+					radio.checked = shouldSelect;
+					radio.dataset.wasChecked = shouldSelect ? '1' : '0';
+				}, 0);
+				return;
+			}
+
 			var openButton = event.target.closest('[data-notification-open]');
 			if (openButton) {
 				openModal(
