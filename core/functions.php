@@ -193,6 +193,11 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
             [$templateName]
         );
 
+        if (!$users) {
+            error_log("No opted-in app users found for notification template '{$templateName}'.");
+            return 0;
+        }
+
         $notified = 0;
         foreach ($users as $user) {
             if (sendPushToUser($user['id'], $message, $title) !== false) {
