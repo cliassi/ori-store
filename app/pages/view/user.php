@@ -65,7 +65,7 @@ if ((int) uid() === 1) {
 
 			if ($notificationSchemaReady) {
 				$templateResult = $c->query(
-					'SELECT id, name, `role` FROM notification_template ORDER BY name, id'
+					'SELECT id, name, `role` FROM notification_template ORDER BY sort_order, name, id'
 				);
 				$settingsResult = $c->query(
 					'SELECT user_id, role_id, template_id, is_enabled FROM user_notification_setting'
