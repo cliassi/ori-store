@@ -286,9 +286,23 @@ $roles = $c->query(
 		font-weight: 600;
 		cursor: pointer;
 	}
-	.role-add-button,
-	.role-modal-primary {
+	.role-add-button {
 		background: var(--role-accent);
+		color: #fff;
+	}
+	.role-modal-primary {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 120px;
+		min-height: 46px;
+		background-color: #16a34a;
+		color: #fff;
+		visibility: visible;
+		opacity: 1;
+	}
+	.role-modal-primary:hover {
+		background-color: #15803d;
 		color: #fff;
 	}
 	.role-edit-button,
@@ -421,6 +435,7 @@ $roles = $c->query(
 	}
 	.role-modal-actions {
 		display: flex;
+		align-items: center;
 		justify-content: flex-end;
 		gap: 9px;
 		margin-top: 20px;
