@@ -23,6 +23,15 @@ $notifyCustomerOrderApproval = function ($customerId, $orderId) {
 };
 
 $createSingleItemInvoice = function ($order, $item) {
+  $variance = R::load('product_variance', (int)$item->product_variance_id);
+  if (!$variance || !$variance->id) {
+    return 0;
+  }
+  $product = R::load('product', (int)$variance->product_id);
+  if (!$product || !$product->id) {
+    return 0;
+  }
+
   $invoice = R::dispense('invoice');
   $invoice->customer_id = (int)$order->customer_id;
   $invoice->customer_order_id = (int)$order->id;
@@ -37,11 +46,21 @@ $createSingleItemInvoice = function ($order, $item) {
 
   $invoiceItem = R::dispense('invoice_item');
   $invoiceItem->invoice_id = (int)$invoiceId;
-  $invoiceItem->product_id = isset($item->product_id) ? (int)$item->product_id : null;
-  $invoiceItem->product_variance_id = isset($item->product_variance_id) ? (int)$item->product_variance_id : null;
+  $invoiceItem->product_id = (int)$product->id;
+  $invoiceItem->product_variance_id = (int)$variance->id;
   $invoiceItem->quantity = isset($item->quantity) ? (float)$item->quantity : 0.0;
   $invoiceItem->price = isset($item->price) ? (float)$item->price : 0.0;
+  $invoiceItem->cost = isset($item->cost) && is_numeric($item->cost)
+    ? (float)$item->cost
+    : (float)$variance->cost;
+  $invoiceItem->name = isset($item->name) && trim((string)$item->name) !== ''
+    ? trim((string)$item->name)
+    : (string)$product->name;
+  $invoiceItem->description = isset($item->description) && trim((string)$item->description) !== ''
+    ? trim((string)$item->description)
+    : (string)$variance->particulars;
   $invoiceItem->delivery_date = $invoice->invoice_date;
+  $invoiceItem->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
   R::store($invoiceItem);
 
   return (int)$invoiceId;

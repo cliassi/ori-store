@@ -35,6 +35,15 @@ if (isset($post) && !empty($post->update_item_quantity)) {
 }
 
 $createOrderItemInvoice = function ($orderId, $customerId, $invoiceDate, $item) {
+    $variance = R::load('product_variance', (int)$item['product_variance_id']);
+    if (!$variance || !$variance->id) {
+        return 0;
+    }
+    $product = R::load('product', (int)$variance->product_id);
+    if (!$product || !$product->id) {
+        return 0;
+    }
+
     $invoice = R::dispense('invoice');
     $invoice->customer_id = (int)$customerId;
     $invoice->customer_order_id = (int)$orderId;
@@ -50,11 +59,21 @@ $createOrderItemInvoice = function ($orderId, $customerId, $invoiceDate, $item) 
 
     $invoiceItem = R::dispense('invoice_item');
     $invoiceItem->invoice_id = (int)$invoiceId;
-    $invoiceItem->product_id = isset($item['product_id']) ? (int)$item['product_id'] : null;
-    $invoiceItem->product_variance_id = (int)$item['product_variance_id'];
+    $invoiceItem->product_id = (int)$product->id;
+    $invoiceItem->product_variance_id = (int)$variance->id;
     $invoiceItem->quantity = (float)$item['quantity'];
     $invoiceItem->price = (float)$item['price'];
+    $invoiceItem->cost = isset($item['cost']) && is_numeric($item['cost'])
+        ? (float)$item['cost']
+        : (float)$variance->cost;
+    $invoiceItem->name = isset($item['product_name']) && trim((string)$item['product_name']) !== ''
+        ? trim((string)$item['product_name'])
+        : (string)$product->name;
+    $invoiceItem->description = isset($item['description']) && trim((string)$item['description']) !== ''
+        ? trim((string)$item['description'])
+        : (string)$variance->particulars;
     $invoiceItem->delivery_date = $invoice->invoice_date;
+    $invoiceItem->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
     R::store($invoiceItem);
 
     return (int)$invoiceId;
@@ -79,6 +98,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
     if ($itemIds) {
         $itemIdList = implode(',', $itemIds);
         $itemsSql = "SELECT i.id, i.customer_order_id, i.product_id, i.product_variance_id, i.quantity, i.price,
+                            i.cost, i.description,
                             i.name AS product_name,
                             co.customer_id, co.invoice_date
                        FROM customer_order_item i
