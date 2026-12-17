@@ -237,11 +237,16 @@ if (METHOD == 'edit' && defined('ID')) {
       }
 
       if ($createdCustomerOrderCount > 0) {
-        sendPushToUsersForTemplate(
+        $notifiedUsers = sendPushToUsersForTemplate(
           'customer_pending_order',
           'A new customer order is pending delivery processing.',
           'Customer Order Pending'
         );
+        if ($notifiedUsers === 0) {
+          error_log('No customer_pending_order push was queued; inspect push_delivery_log for no_recipients or no_subscription.');
+        }
+      } else {
+        error_log('Customer order push skipped because no order and item rows were persisted.');
       }
 
       redir(ROOT . "/customer/details/$customer_id");

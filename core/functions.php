@@ -194,6 +194,17 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
         );
 
         if (!$users) {
+            logPushDeliveryAttempt(
+                'a',
+                null,
+                null,
+                $title,
+                $message,
+                'no_recipients',
+                null,
+                null,
+                "No enabled user setting matched template '{$templateName}'."
+            );
             error_log("No opted-in app users found for notification template '{$templateName}'.");
             return 0;
         }
@@ -206,6 +217,17 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
         }
         return $notified;
     } catch (Throwable $error) {
+        logPushDeliveryAttempt(
+            'a',
+            null,
+            null,
+            $title,
+            $message,
+            'lookup_error',
+            null,
+            null,
+            $error->getMessage()
+        );
         error_log("Could not notify users for template '{$templateName}': " . $error->getMessage());
         return false;
     }

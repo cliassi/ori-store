@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/../functions.php';
 
 if (!isset($post)) {
   $post = (object)[];
