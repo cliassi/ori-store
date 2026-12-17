@@ -482,7 +482,6 @@ $roles = $c->query(
 				<tr>
 					<th>No.</th>
 					<th>Role Name</th>
-					<th>Assigned Users</th>
 					<th>Date Added</th>
 					<th>Status</th>
 					<th>Actions</th>
@@ -502,7 +501,6 @@ $roles = $c->query(
 						<tr>
 							<td><?php echo $i++; ?></td>
 							<td><?php echo htmlspecialchars($roleName, ENT_QUOTES, 'UTF-8'); ?></td>
-							<td><?php echo $assignedUserCount; ?></td>
 							<td><?php echo htmlspecialchars((string) $role->r_date_created, ENT_QUOTES, 'UTF-8'); ?></td>
 							<td><?php echo (int) $role->r_active === 1 ? 'Enabled' : 'Disabled'; ?></td>
 							<td>
@@ -536,7 +534,7 @@ $roles = $c->query(
 				} else {
 					?>
 					<tr>
-						<td colspan="6">Could not load roles. Check the server error log.</td>
+						<td colspan="5">Could not load roles. Check the server error log.</td>
 					</tr>
 					<?php
 					error_log('Could not load role list: ' . $c->error);
