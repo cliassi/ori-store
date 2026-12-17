@@ -171,14 +171,32 @@ function sendPushToUser($userId, $message, $title = "ORI : Order Update")
 
 function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Order Update")
 {
-    // Keep the existing signature; recipients are gated by the master flag only.
     $templateName = trim((string) $templateName);
+    if ($templateName === '') {
+        return 0;
+    }
+    // Preserve event keys while matching the labels stored in notification_template.
+    $templateNames = [
+        'customer_pending_order' => 'Customer Order',
+        'confirm_order' => 'Confirmed Order',
+        'assigned_order' => 'Assigned Order',
+        'collected_order' => 'Collected Order',
+        'completed_delivery_order' => 'Completed Delivery Order',
+    ];
+    $databaseTemplateName = $templateNames[$templateName] ?? $templateName;
 
     try {
         $users = R::getAll(
             'SELECT DISTINCT u.id
              FROM sys_user u
-             WHERE u.order_notification = 1'
+             INNER JOIN user_notification_setting uns
+               ON uns.user_id = u.id
+              AND uns.is_enabled = 1
+             INNER JOIN notification_template nt
+               ON nt.id = uns.template_id
+              AND nt.name IN (?, ?)
+             WHERE u.order_notification = 1',
+            [$templateName, $databaseTemplateName]
         );
 
         if (!$users) {
@@ -191,9 +209,9 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
                 'no_recipients',
                 null,
                 null,
-                'No users have order_notification enabled.'
+                "No enabled user setting matched template '{$templateName}'."
             );
-            error_log('No app users have order_notification enabled.');
+            error_log("No app users have an enabled '{$templateName}' setting.");
             return 0;
         }
 
