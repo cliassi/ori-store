@@ -1,4 +1,6 @@
 <?php
+global $c;
+
 if(isset($post->delivery_staff) && isset($post->assign)){
   $deliveryStaff = trim($post->delivery_staff);
   $selectedIids = [];
@@ -53,6 +55,11 @@ if(isset($post->delivery_staff) && isset($post->assign)){
         $selectedIids,
         "Your order has been assigned to {$deliveryStaff} for delivery.",
         'Delivery Assigned'
+      );
+      sendPushToUsersForTemplate(
+        'customer_pending_order',
+        'A customer order is pending delivery processing.',
+        'Customer Order Pending'
       );
     }
     redir("?assigned=1");
@@ -196,6 +203,11 @@ if (isset($post->collect)) {
         'Your items have been collected and are out for delivery.',
         'Out for Delivery'
       );
+      sendPushToUsersForTemplate(
+        'collected_order',
+        'Customer order items have been collected and are out for delivery.',
+        'Order Collected'
+      );
       sendPushToAssignedDeliveryStaffForInvoiceItems(
         $selectedIids,
         'The items assigned to you have been collected and are out for delivery.',
@@ -260,7 +272,7 @@ if (isset($post->save)) {
   th {
     text-align: center;
   }
-x
+
   td {
     vertical-align: top !important;
   }
@@ -271,11 +283,6 @@ x
 
   th {
     text-align: left;
-  }
-
-  td span {
-    /* display: inline-block; */
-    /*        border: solid 1px #ccc;*/
   }
 
   /* th span:nth-child(n+0) {

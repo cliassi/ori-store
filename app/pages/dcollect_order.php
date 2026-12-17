@@ -44,6 +44,11 @@ if(isset($post->assign) && nn($post->delivery_staff)){
       "Your order has been assigned to {$deliveryStaff} for delivery.",
       'Delivery Assigned'
     );
+    sendPushToUsersForTemplate(
+      'customer_pending_order',
+      'A customer order is pending delivery processing.',
+      'Customer Order Pending'
+    );
     redir("?assigned=1");
   } else {
     redir("?");
@@ -172,6 +177,11 @@ if (isset($post->collect)) {
         $selectedIids,
         'Your items have been collected and are out for delivery.',
         'Out for Delivery'
+      );
+      sendPushToUsersForTemplate(
+        'collected_order',
+        'Customer order items have been collected and are out for delivery.',
+        'Order Collected'
       );
       sendPushToAssignedDeliveryStaffForInvoiceItems(
         $selectedIids,

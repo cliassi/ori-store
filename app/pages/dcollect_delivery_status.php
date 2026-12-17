@@ -80,6 +80,11 @@ elseif (isset($post->deliver)) {
       'Your items have been delivered.',
       'Items Delivered'
     );
+    sendPushToUsersForTemplate(
+      'completed_delivery_order',
+      'An order delivery has been completed.',
+      'Delivery Completed'
+    );
     sendPushToAssignedDeliveryStaffForInvoiceItems(
       $deliveredIids,
       'The items assigned to you have been delivered.',

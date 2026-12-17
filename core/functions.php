@@ -169,6 +169,43 @@ function sendPushToUser($userId, $message, $title = "ORI : Order Update")
     }
 }
 
+function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Order Update")
+{
+    $templateName = trim((string) $templateName);
+    if ($templateName === '') {
+        return 0;
+    }
+
+    try {
+        $users = R::getAll(
+            'SELECT DISTINCT u.id
+             FROM sys_user u
+             INNER JOIN user_notification_setting uns
+               ON uns.user_id = u.id
+              AND uns.is_enabled = 1
+             INNER JOIN sys_user_role ur
+               ON ur.ur_user_id = uns.user_id
+              AND ur.ur_role_id = uns.role_id
+             INNER JOIN notification_template nt
+               ON nt.id = uns.template_id
+              AND nt.name = ?
+             WHERE u.order_notification = 1',
+            [$templateName]
+        );
+
+        $notified = 0;
+        foreach ($users as $user) {
+            if (sendPushToUser($user['id'], $message, $title) !== false) {
+                $notified++;
+            }
+        }
+        return $notified;
+    } catch (Throwable $error) {
+        error_log("Could not notify users for template '{$templateName}': " . $error->getMessage());
+        return false;
+    }
+}
+
 function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery Assignment")
 {
     $staffName = trim((string) $staffName);
