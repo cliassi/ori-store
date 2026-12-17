@@ -94,7 +94,10 @@ function notifyUsersForTemplate($templateName, $message, $title = "ORI : Order U
                 ['a', $userId]
             );
             if (!$subscriptions) {
-                logPushDeliveryAttempt('a', $userId, null, $title, $message, 'no_subscription');
+                error_log(
+                    "No app push subscription found for opted-in user {$userId} "
+                    . "and template '{$templateName}'."
+                );
                 continue;
             }
 
