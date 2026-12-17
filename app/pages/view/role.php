@@ -542,7 +542,7 @@ $roles = $c->query(
 	<section class="role-modal-panel" role="dialog" aria-modal="true" aria-labelledby="role-modal-title" tabindex="-1">
 		<button type="button" class="role-modal-close" data-role-close aria-label="Close">&times;</button>
 		<h3 id="role-modal-title">Add role</h3>
-		<p class="role-modal-description">Set the role name, optional code, scope, and status.</p>
+		<p class="role-modal-description">Set the role name and status.</p>
 		<?php if ($roleFormMessage !== ''): ?>
 			<p class="role-modal-error" role="alert"><?php echo htmlspecialchars($roleFormMessage, ENT_QUOTES, 'UTF-8'); ?></p>
 		<?php else: ?>
@@ -552,20 +552,11 @@ $roles = $c->query(
 			<input type="hidden" name="role_action" value="save">
 			<input type="hidden" name="role_csrf" value="<?php echo $roleFormCsrf; ?>">
 			<input type="hidden" name="role_id" value="<?php echo htmlspecialchars((string) $roleFormValues['id'], ENT_QUOTES, 'UTF-8'); ?>">
+			<input type="hidden" name="code" value="<?php echo htmlspecialchars((string) $roleFormValues['code'], ENT_QUOTES, 'UTF-8'); ?>">
+			<input type="hidden" name="r_scope" value="<?php echo htmlspecialchars((string) $roleFormValues['scope'], ENT_QUOTES, 'UTF-8'); ?>">
 			<label class="role-form-field">
 				Role name
 				<input type="text" name="r_name" maxlength="32" required value="<?php echo htmlspecialchars((string) $roleFormValues['name'], ENT_QUOTES, 'UTF-8'); ?>">
-			</label>
-			<label class="role-form-field">
-				Code
-				<input type="text" name="code" maxlength="12" value="<?php echo htmlspecialchars((string) $roleFormValues['code'], ENT_QUOTES, 'UTF-8'); ?>">
-			</label>
-			<label class="role-form-field">
-				Scope
-				<select name="r_scope" required>
-					<option value="Global"<?php echo $roleFormValues['scope'] === 'Global' ? ' selected' : ''; ?>>Global</option>
-					<option value="Local"<?php echo $roleFormValues['scope'] === 'Local' ? ' selected' : ''; ?>>Local</option>
-				</select>
 			</label>
 			<label class="role-active-field">
 				<input type="checkbox" name="r_active" value="1"<?php echo $roleFormValues['active'] ? ' checked' : ''; ?>>
