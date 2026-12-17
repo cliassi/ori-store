@@ -7,6 +7,13 @@ $mobileLogoutFlashKey = APP . '_mobile_logout_flash';
 $notificationSettingsMessage = '';
 $notificationSettingsTargetUserId = 0;
 $notificationSettingsRestoreScroll = 0;
+$notificationSettingsSuccess = false;
+$notificationSettingsSavedCount = 0;
+$notificationSettingsAction = '';
+$notificationSettingsMasterEnabled = null;
+$notificationSettingsAjax = isset($post->notification_settings_ajax)
+	&& is_scalar($post->notification_settings_ajax)
+	&& (string) $post->notification_settings_ajax === '1';
 $notificationSettingsCsrfKey = APP . '_notification_settings_csrf';
 $notificationSettingsCsrf = '';
 $notificationSchemaReady = false;
@@ -140,11 +147,11 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 	$postedCsrf = isset($post->notification_settings_csrf) && is_scalar($post->notification_settings_csrf)
 		? (string) $post->notification_settings_csrf
 		: '';
-	$notificationAction = isset($post->notification_action) && is_scalar($post->notification_action)
+	$notificationSettingsAction = isset($post->notification_action) && is_scalar($post->notification_action)
 		? (string) $post->notification_action
 		: '';
 
-	if (!$notificationSchemaReady && $notificationAction !== 'disable') {
+	if (!$notificationSchemaReady && $notificationSettingsAction !== 'disable') {
 		$notificationSettingsMessage = 'Notification settings tables are not installed or could not be read.';
 	} elseif (
 		$postedUserId === false
@@ -152,7 +159,7 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 		|| !hash_equals($notificationSettingsCsrf, $postedCsrf)
 	) {
 		$notificationSettingsMessage = 'The notification settings request was rejected. Refresh the page and try again.';
-	} elseif (!in_array($notificationAction, array('enable', 'save', 'disable'), true)) {
+	} elseif (!in_array($notificationSettingsAction, array('enable', 'save', 'disable'), true)) {
 		$notificationSettingsMessage = 'Invalid notification settings action.';
 	} else {
 		global $c;
@@ -204,19 +211,18 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 			$selectedTemplateIds = array_values(array_unique($selectedTemplateIds));
 			$hasSelectedTemplate = !empty($selectedTemplateIds);
 
-			if (!$eligibleTemplatesByRole && $notificationAction !== 'disable') {
+			if (!$eligibleTemplatesByRole && $notificationSettingsAction !== 'disable') {
 				$notificationSettingsMessage = 'This user has no assigned role for saving notification settings.';
 			} else {
 				$transactionStarted = false;
 				$savedTemplateStates = array();
-				$savedSettingCount = 0;
 				try {
 					$transactionStarted = $c->begin_transaction();
 					if (!$transactionStarted) {
 						throw new RuntimeException('Could not start the notification settings transaction.');
 					}
 
-					if ($notificationAction !== 'disable' && $notificationSchemaReady) {
+					if ($notificationSettingsAction !== 'disable' && $notificationSchemaReady) {
 						$saveSetting = $c->prepare(
 							'INSERT INTO user_notification_setting (user_id, role_id, template_id, is_enabled)
 							 VALUES (?, ?, ?, ?)
@@ -229,7 +235,7 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 						foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
 							foreach ($roleGroup['templates'] as $template) {
 								$templateId = (int) $template['id'];
-								$isEnabled = $notificationAction !== 'disable'
+								$isEnabled = $notificationSettingsAction !== 'disable'
 									&& in_array($templateId, $selectedTemplateIds, true)
 									? 1
 									: 0;
@@ -243,14 +249,14 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 								if (!$saveSetting->execute()) {
 									throw new RuntimeException('Could not save a notification template selection: ' . $saveSetting->error);
 								}
-								$savedSettingCount++;
+								$notificationSettingsSavedCount++;
 								$savedTemplateStates[$roleId][$templateId] = $isEnabled === 1;
 							}
 						}
 						$saveSetting->close();
 					}
 
-					$masterEnabled = $notificationAction === 'disable'
+					$masterEnabled = $notificationSettingsAction === 'disable'
 						? 0
 						: ($hasSelectedTemplate ? 1 : 0);
 					$saveMaster = $c->prepare('UPDATE sys_user SET order_notification = ? WHERE id = ?');
@@ -265,20 +271,22 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 					if (!$c->commit()) {
 						throw new RuntimeException('Could not commit notification settings: ' . $c->error);
 					}
+					$notificationSettingsSuccess = true;
+					$notificationSettingsMasterEnabled = $masterEnabled === 1;
 					foreach ($savedTemplateStates as $roleId => $templateStates) {
 						foreach ($templateStates as $templateId => $isEnabled) {
 							$notificationSettings[$notificationSettingsTargetUserId][$roleId][$templateId] = $isEnabled;
 						}
 					}
 
-					if ($notificationAction === 'disable') {
+					if ($notificationSettingsAction === 'disable') {
 						$notificationSettingsMessage = 'Notifications turned off. Your template selections were preserved.';
 					} elseif (!$hasSelectedTemplate) {
 						$notificationSettingsMessage = 'No templates selected. Saved '
-							. $savedSettingCount . ' template settings; notifications remain off.';
+							. $notificationSettingsSavedCount . ' template settings; notifications remain off.';
 					} else {
-						$notificationSettingsMessage = ($notificationAction === 'enable' ? 'Notifications turned on. ' : '')
-							. 'Saved ' . $savedSettingCount . ' template settings across '
+						$notificationSettingsMessage = ($notificationSettingsAction === 'enable' ? 'Notifications turned on. ' : '')
+							. 'Saved ' . $notificationSettingsSavedCount . ' template settings across '
 							. count($eligibleTemplatesByRole) . ' assigned role(s).';
 					}
 				} catch (Throwable $error) {
@@ -291,6 +299,50 @@ if ((int) uid() === 1 && isset($post->notification_settings_user)) {
 			}
 		}
 	}
+}
+
+if ($notificationSettingsAjax) {
+	if ((int) uid() !== 1) {
+		http_response_code(403);
+		$notificationSettingsMessage = 'Only an administrator can save notification settings.';
+	} elseif ($notificationSettingsMessage === '') {
+		$notificationSettingsMessage = 'Invalid notification settings request.';
+	}
+
+	$notificationSettingsSelected = false;
+	if ($notificationSettingsTargetUserId > 0) {
+		foreach (isset($notificationRolesByUser[$notificationSettingsTargetUserId])
+			? $notificationRolesByUser[$notificationSettingsTargetUserId]
+			: array() as $role) {
+			$roleId = (int) $role['role_id'];
+			foreach ($notificationTemplates as $template) {
+				if (!empty($notificationSettings[$notificationSettingsTargetUserId][$roleId][(int) $template['id']])) {
+					$notificationSettingsSelected = true;
+					break 2;
+				}
+			}
+		}
+	}
+
+	$response = array(
+		'success' => $notificationSettingsSuccess,
+		'message' => $notificationSettingsMessage,
+		'selected' => $notificationSettingsSuccess ? $notificationSettingsSelected : null,
+		'master_enabled' => $notificationSettingsMasterEnabled,
+		'saved_count' => $notificationSettingsSavedCount
+	);
+	while (ob_get_level() > 0) {
+		ob_end_clean();
+	}
+	header('Content-Type: application/json; charset=utf-8');
+	header('Cache-Control: no-store');
+	if ($notificationSettingsSuccess) {
+		http_response_code(200);
+	} elseif (http_response_code() < 400) {
+		http_response_code(400);
+	}
+	echo json_encode($response);
+	exit;
 }
 
 if ((int) uid() === 1 && isset($post->mobile_logout_user)) {
@@ -530,12 +582,15 @@ while ($user = mysqli_fetch_object($users)) {
 		print "<div id='$notificationModalId' class='notification-modal' hidden>";
 		print "<div class='notification-modal-backdrop' data-notification-close></div>";
 		print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='notification-title-$userId' tabindex='-1'>";
-		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Selected: " . ($notificationEnabled ? 'Yes' : 'No') . " - Master: " . ($masterNotificationEnabled ? 'On' : 'Off') . "</p></div>";
+		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Selected: <span data-notification-selected>" . ($notificationEnabled ? 'Yes' : 'No') . "</span> - Master: <span data-notification-master>" . ($masterNotificationEnabled ? 'On' : 'Off') . "</span></p></div>";
 		print "<button type='button' class='notification-close' data-notification-close aria-label='Close notification settings'>&times;</button></header>";
 
-		if ($notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== '') {
-			print "<p class='notification-save-message' role='status'>" . htmlspecialchars($notificationSettingsMessage, ENT_QUOTES, 'UTF-8') . "</p>";
-		}
+		$messageHidden = $notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== ''
+			? ''
+			: ' hidden';
+		print "<p class='notification-save-message' role='status'$messageHidden>"
+			. htmlspecialchars($notificationSettingsTargetUserId === $userId ? $notificationSettingsMessage : '', ENT_QUOTES, 'UTF-8')
+			. "</p>";
 
 		if (!$notificationSchemaReady) {
 			print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
@@ -548,6 +603,8 @@ while ($user = mysqli_fetch_object($users)) {
 			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
 			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
 			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+			print "<input type='hidden' name='notification_settings_ajax' value='0'>";
+			print "<input type='hidden' name='notification_action' value='" . ($masterNotificationEnabled ? 'save' : 'enable') . "'>";
 			print "<table class='notification-template-list'><tbody>";
 			foreach ($notificationTemplates as $template) {
 				$templateId = (int) $template['id'];
@@ -573,10 +630,10 @@ while ($user = mysqli_fetch_object($users)) {
 			print "</tbody></table>";
 			print "<footer class='notification-dialog-actions'>";
 			if ($masterNotificationEnabled) {
-				print "<button type='submit' name='notification_action' value='save' class='notification-save'>Save changes</button>";
-				print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button>";
+				print "<button type='submit' name='notification_action' value='save' data-notification-action='save' class='notification-save'>Save changes</button>";
+				print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button>";
 			} else {
-				print "<button type='submit' name='notification_action' value='enable' class='notification-save'>Turn on and save</button>";
+				print "<button type='submit' name='notification_action' value='enable' data-notification-action='enable' class='notification-save'>Turn on and save</button>";
 			}
 			print "</footer></form>";
 		}
@@ -585,7 +642,9 @@ while ($user = mysqli_fetch_object($users)) {
 			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
 			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
 			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
-			print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button></form>";
+			print "<input type='hidden' name='notification_settings_ajax' value='0'>";
+			print "<input type='hidden' name='notification_action' value='disable'>";
+			print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button></form>";
 		}
 		print "</section></div>";
 	} else {
@@ -717,6 +776,10 @@ if ($mobileLogoutMessage !== '') {
 		border-radius: 6px;
 		background: #eff6ff;
 		color: #1d4ed8;
+	}
+	.notification-save-message.is-error {
+		background: #fef2f2;
+		color: #b91c1c;
 	}
 	.notification-template-list {
 		width: 100%;
@@ -902,6 +965,15 @@ if ($mobileLogoutMessage !== '') {
 				return;
 			}
 
+			var actionButton = event.target.closest('.notification-settings-form [data-notification-action]');
+			if (actionButton) {
+				var actionForm = actionButton.closest('form');
+				var actionInput = actionForm ? actionForm.querySelector('[name="notification_action"]') : null;
+				if (actionInput) {
+					actionInput.value = actionButton.dataset.notificationAction;
+				}
+			}
+
 			var openButton = event.target.closest('[data-notification-open]');
 			if (openButton) {
 				openModal(
@@ -923,11 +995,124 @@ if ($mobileLogoutMessage !== '') {
 		});
 
 		document.querySelectorAll('.notification-settings-form').forEach(function (form) {
-			form.addEventListener('submit', function () {
+			form.addEventListener('submit', function (event) {
+				event.preventDefault();
+				if (form.dataset.saving === '1') {
+					return;
+				}
+				form.dataset.saving = '1';
+
 				var scrollInput = form.querySelector('[name="notification_scroll_y"]');
 				if (scrollInput) {
 					scrollInput.value = String(savedScrollY || window.pageYOffset || document.documentElement.scrollTop || 0);
 				}
+				var ajaxInput = form.querySelector('[name="notification_settings_ajax"]');
+				var actionInput = form.querySelector('[name="notification_action"]');
+				if (event.submitter && event.submitter.dataset.notificationAction && actionInput) {
+					actionInput.value = event.submitter.dataset.notificationAction;
+				}
+				if (ajaxInput) {
+					ajaxInput.value = '1';
+				}
+
+				var modal = form.closest('.notification-modal');
+				var message = modal ? modal.querySelector('.notification-save-message') : null;
+				var submitButtons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"]'));
+				submitButtons.forEach(function (button) {
+					button.disabled = true;
+				});
+				if (message) {
+					message.hidden = false;
+					message.classList.remove('is-error');
+					message.textContent = 'Saving notification settings...';
+				}
+
+				var formData = new FormData(form);
+				formData.set('notification_settings_ajax', '1');
+				if (actionInput) {
+					formData.set('notification_action', actionInput.value);
+				}
+
+				function applySavedState(payload) {
+					if (!modal) {
+						return;
+					}
+					if (typeof payload.selected === 'boolean') {
+						var selectedText = payload.selected ? 'Yes' : 'No';
+						var selectedLabel = modal.querySelector('[data-notification-selected]');
+						var trigger = document.querySelector('[data-notification-open="' + modal.id + '"]');
+						if (selectedLabel) {
+							selectedLabel.textContent = selectedText;
+						}
+						if (trigger) {
+							trigger.textContent = selectedText;
+						}
+					}
+					if (typeof payload.master_enabled === 'boolean') {
+						var masterLabel = modal.querySelector('[data-notification-master]');
+						var saveButton = form.querySelector('.notification-save');
+						var disableButton = form.querySelector('.notification-disable');
+						var actions = form.querySelector('.notification-dialog-actions');
+						if (masterLabel) {
+							masterLabel.textContent = payload.master_enabled ? 'On' : 'Off';
+						}
+						if (saveButton) {
+							saveButton.value = payload.master_enabled ? 'save' : 'enable';
+							saveButton.dataset.notificationAction = saveButton.value;
+							saveButton.textContent = payload.master_enabled ? 'Save changes' : 'Turn on and save';
+						}
+						if (payload.master_enabled && !disableButton && actions) {
+							disableButton = document.createElement('button');
+							disableButton.type = 'submit';
+							disableButton.name = 'notification_action';
+							disableButton.value = 'disable';
+							disableButton.dataset.notificationAction = 'disable';
+							disableButton.className = 'notification-disable';
+							disableButton.textContent = 'Turn off';
+							actions.appendChild(disableButton);
+						} else if (!payload.master_enabled && disableButton) {
+							disableButton.remove();
+						}
+					}
+				}
+
+				fetch(window.location.href, {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: {
+						'Accept': 'application/json',
+						'X-Requested-With': 'XMLHttpRequest'
+					},
+					body: formData
+				}).then(function (response) {
+					return response.json().then(function (payload) {
+						return { response: response, payload: payload };
+					});
+				}).then(function (result) {
+					if (!result.response.ok || !result.payload.success) {
+						throw new Error(result.payload.message || 'Could not save notification settings.');
+					}
+					applySavedState(result.payload);
+					if (message) {
+						message.textContent = result.payload.message;
+					}
+				}).catch(function (error) {
+					if (message) {
+						message.hidden = false;
+						message.classList.add('is-error');
+						message.textContent = error.message || 'Could not save notification settings.';
+					}
+				}).finally(function () {
+					form.dataset.saving = '0';
+					if (ajaxInput) {
+						ajaxInput.value = '0';
+					}
+					submitButtons.forEach(function (button) {
+						if (button.isConnected) {
+							button.disabled = false;
+						}
+					});
+				});
 			});
 		});
 
