@@ -113,17 +113,17 @@ if ((int) uid() === 1) {
 	}
 }
 
-if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
-	$rawPostedUserId = is_scalar($_POST['notification_settings_user'])
-		? $_POST['notification_settings_user']
+if ((int) uid() === 1 && isset($post->notification_settings_user)) {
+	$rawPostedUserId = is_scalar($post->notification_settings_user)
+		? $post->notification_settings_user
 		: '';
 	$postedUserId = filter_var(
 		$rawPostedUserId,
 		FILTER_VALIDATE_INT,
 		array('options' => array('min_range' => 2))
 	);
-	$rawScrollPosition = isset($_POST['notification_scroll_y']) && is_scalar($_POST['notification_scroll_y'])
-		? $_POST['notification_scroll_y']
+	$rawScrollPosition = isset($post->notification_scroll_y) && is_scalar($post->notification_scroll_y)
+		? $post->notification_scroll_y
 		: '0';
 	$notificationSettingsRestoreScroll = filter_var(
 		$rawScrollPosition,
@@ -137,11 +137,11 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 		$notificationSettingsTargetUserId = (int) $postedUserId;
 	}
 
-	$postedCsrf = isset($_POST['notification_settings_csrf']) && is_scalar($_POST['notification_settings_csrf'])
-		? (string) $_POST['notification_settings_csrf']
+	$postedCsrf = isset($post->notification_settings_csrf) && is_scalar($post->notification_settings_csrf)
+		? (string) $post->notification_settings_csrf
 		: '';
-	$notificationAction = isset($_POST['notification_action']) && is_scalar($_POST['notification_action'])
-		? (string) $_POST['notification_action']
+	$notificationAction = isset($post->notification_action) && is_scalar($post->notification_action)
+		? (string) $post->notification_action
 		: '';
 
 	if (!$notificationSchemaReady && $notificationAction !== 'disable') {
@@ -179,8 +179,8 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 				);
 			}
 
-			$postedTemplates = isset($_POST['notification_templates']) && is_array($_POST['notification_templates'])
-				? $_POST['notification_templates']
+			$postedTemplates = isset($post->notification_templates) && is_array($post->notification_templates)
+				? $post->notification_templates
 				: array();
 			$allowedTemplateIds = array();
 			foreach ($notificationTemplates as $template) {
