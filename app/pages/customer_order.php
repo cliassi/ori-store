@@ -146,9 +146,9 @@ if (isset($post->bulk_action)) {
       R::store($orderBean);
       $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
       sendPushToUsersForTemplate(
-        'customer_pending_order',
-        "Customer order #{$selectedOrderId} is pending delivery processing.",
-        'Customer Order Pending'
+        'confirm_order',
+        "Customer order #{$selectedOrderId} has been confirmed.",
+        'Order Confirmed'
       );
       $processedOrders++;
     }
@@ -210,9 +210,9 @@ if(isset($post->approve_id)){
       R::store($orderBean);
       $notifyCustomerOrderApproval($orderBean->customer_id, $approve_id);
       sendPushToUsersForTemplate(
-        'customer_pending_order',
-        "Customer order #{$approve_id} is pending delivery processing.",
-        'Customer Order Pending'
+        'confirm_order',
+        "Customer order #{$approve_id} has been confirmed.",
+        'Order Confirmed'
       );
     }
   }
@@ -250,9 +250,9 @@ if (isset($get) && isset($get->approve_form)) {
       R::store($order);
       $notifyCustomerOrderApproval($order->customer_id, $id);
       sendPushToUsersForTemplate(
-        'customer_pending_order',
-        "Customer order #{$id} is pending delivery processing.",
-        'Customer Order Pending'
+        'confirm_order',
+        "Customer order #{$id} has been confirmed.",
+        'Order Confirmed'
       );
     }
   }

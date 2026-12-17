@@ -137,9 +137,9 @@ if (isset($post) && !empty($post->bulk_approve)) {
                 }
                 if (function_exists('orderadminNotifyUsersForTemplate')) {
                     orderadminNotifyUsersForTemplate(
-                        'customer_pending_order',
-                        "Customer order #{$orderId} is pending delivery processing.",
-                        'Customer Order Pending'
+                        'confirm_order',
+                        "Customer order #{$orderId} has been confirmed.",
+                        'Order Confirmed'
                     );
                 }
                 $bulkApprovedOrders++;
@@ -293,9 +293,9 @@ if ($approveId) {
         }
         if (function_exists('orderadminNotifyUsersForTemplate')) {
             orderadminNotifyUsersForTemplate(
-                'customer_pending_order',
-                "Customer order #{$id} is pending delivery processing.",
-                'Customer Order Pending'
+                'confirm_order',
+                "Customer order #{$id} has been confirmed.",
+                'Order Confirmed'
             );
         }
     }

@@ -34,7 +34,10 @@ function upload($files, $name = '', $dir = '', $_name = 'file')
 
 function addLink($print = true)
 {
-    $link = '<div class="col-6 text-right right"><a href="' . mlink('add') . '" class="btn btn-primary" style="position">Add</a></div>';
+    global $action;
+    $link = '<div class="col-6 text-right right">'
+        . mlink("<span class='btn btn-primary'>Add</span>", $action, 'add')
+        . '</div>';
     if ($print) {
         print $link;
     } else {
@@ -52,6 +55,59 @@ function notifyUsers($message, $title = "ORI : Customer Order"){
         foreach($subscriptions as $subscription){
             sendPush($subscription['uuid'], $message, $title, 'a', (int) $user->id);
         }
+    }
+}
+
+function notifyUsersForTemplate($templateName, $message, $title = "ORI : Order Update")
+{
+    $templateName = trim((string) $templateName);
+    if ($templateName === '') {
+        return 0;
+    }
+
+    try {
+        $users = R::getAll(
+            'SELECT DISTINCT u.id
+             FROM sys_user u
+             INNER JOIN user_notification_setting uns
+               ON uns.user_id = u.id
+              AND uns.is_enabled = 1
+             INNER JOIN sys_user_role ur
+               ON ur.ur_user_id = uns.user_id
+              AND ur.ur_role_id = uns.role_id
+             INNER JOIN notification_template nt
+               ON nt.id = uns.template_id
+              AND nt.name = ?
+             WHERE u.order_notification = 1',
+            [$templateName]
+        );
+        if (!$users) {
+            error_log("No opted-in users found for notification template '{$templateName}'.");
+            return 0;
+        }
+
+        $sent = 0;
+        foreach ($users as $user) {
+            $userId = (int) $user['id'];
+            $subscriptions = R::getAll(
+                'SELECT uuid FROM push_client WHERE `type` = ? AND id = ?',
+                ['a', $userId]
+            );
+            if (!$subscriptions) {
+                logPushDeliveryAttempt('a', $userId, null, $title, $message, 'no_subscription');
+                continue;
+            }
+
+            foreach ($subscriptions as $subscription) {
+                if (sendPush($subscription['uuid'], $message, $title, 'a', $userId) !== false) {
+                    $sent++;
+                }
+            }
+        }
+        return $sent;
+    } catch (Throwable $error) {
+        error_log("Could not notify users for template '{$templateName}': " . $error->getMessage());
+        return false;
     }
 }
 
@@ -77,7 +133,8 @@ function editDeleteLink($id, $print = false)
 
 function editLink($id, $print = false)
 {
-    $link = "<a class='btn btn-primary btn-sm' href='" . mlink('edit/' . $id) . "'>Edit</a>";
+    global $action;
+    $link = mlink("<span class='btn btn-primary btn-sm'>Edit</span>", $action, 'edit', (int) $id);
     if ($print) {
         print $link;
     } else {

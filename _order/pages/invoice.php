@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/../functions.php';
+
 if (!isset($post)) {
   $post = (object)[];
 }
@@ -121,7 +123,7 @@ if (!empty($post->product) && is_array($post->product)) {
     session_write_close();
   }
   try {
-    notifyUsers($msg);
+    notifyUsersForTemplate('customer_pending_order', $msg, 'Customer Order Pending');
   } catch (Throwable $error) {
     error_log('Customer order notification failed: ' . $error->getMessage());
   }
