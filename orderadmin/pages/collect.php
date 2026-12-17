@@ -47,19 +47,26 @@ if(isset($post->delivery_staff) && isset($post->assign)){
   
   if ($selectedIids) {
     if (!$isUnassign) {
+      $productList = orderadminFormatNotificationProductNames(
+        orderadminGetInvoiceItemProductNames($selectedIids)
+      );
+      if ($productList === '') {
+        $productList = count($selectedIids) . ' selected items';
+      }
       orderadminNotifyDeliveryStaff(
         $deliveryStaff,
-        'You have been assigned new items for delivery.',
+        "You have been assigned these products for delivery: {$productList}.",
         'New Delivery Assignment'
       );
       orderadminNotifyInvoiceItemCustomers(
         $selectedIids,
         "Your order has been assigned to {$deliveryStaff} for delivery.",
-        'Delivery Assigned'
+        'Delivery Assigned',
+        true
       );
       orderadminNotifyUsersForTemplate(
         'assigned_order',
-        "Customer order items have been assigned to {$deliveryStaff} for delivery.",
+        "Items assigned to {$deliveryStaff} for delivery: {$productList}.",
         'Order Assigned'
       );
     }

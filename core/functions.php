@@ -241,6 +241,70 @@ function sendPushToUsersForTemplate($templateName, $message, $title = "ORI : Ord
     }
 }
 
+function getInvoiceItemProductNames($invoiceItemIds)
+{
+    $invoiceItemIds = array_values(array_unique(array_filter(
+        array_map('intval', (array) $invoiceItemIds),
+        function ($id) {
+            return $id > 0;
+        }
+    )));
+    if (!$invoiceItemIds) {
+        return [];
+    }
+
+    try {
+        $placeholders = implode(',', array_fill(0, count($invoiceItemIds), '?'));
+        $rows = R::getAll(
+            "SELECT DISTINCT COALESCE(NULLIF(TRIM(ii.name), ''), p.name) AS product_name
+             FROM invoice_item ii
+             LEFT JOIN product_variance pv ON pv.id = ii.product_variance_id
+             LEFT JOIN product p ON p.id = COALESCE(NULLIF(ii.product_id, 0), pv.product_id)
+             WHERE ii.id IN ($placeholders)
+             ORDER BY product_name",
+            $invoiceItemIds
+        );
+
+        $names = [];
+        foreach ($rows as $row) {
+            $name = isset($row['product_name']) ? trim((string) $row['product_name']) : '';
+            if ($name !== '') {
+                $names[] = $name;
+            }
+        }
+        return $names;
+    } catch (Throwable $error) {
+        error_log('Could not load product names for invoice items: ' . $error->getMessage());
+        return [];
+    }
+}
+
+function formatOrderNotificationProductNames($productNames, $limit = 12)
+{
+    $names = [];
+    foreach ((array) $productNames as $productName) {
+        if (!is_scalar($productName)) {
+            continue;
+        }
+        $productName = trim((string) $productName);
+        if ($productName !== '') {
+            $names[] = $productName;
+        }
+    }
+    $names = array_values(array_unique($names));
+    if (!$names) {
+        return '';
+    }
+
+    $visibleNames = array_slice($names, 0, max(1, (int) $limit));
+    $formattedNames = implode(', ', $visibleNames);
+    $remainingCount = count($names) - count($visibleNames);
+    if ($remainingCount > 0) {
+        $formattedNames .= ' and ' . $remainingCount . ' more';
+    }
+    return $formattedNames;
+}
+
 function sendPushToDeliveryStaff($staffName, $message, $title = "ORI : Delivery Assignment")
 {
     $staffName = trim((string) $staffName);
@@ -326,7 +390,12 @@ function sendPushToAssignedDeliveryStaffForInvoiceItems($invoiceItemIds, $messag
     }
 }
 
-function sendCustomerPushForInvoiceItems($invoiceItemIds, $message, $title = "ORI : Order Update")
+function sendCustomerPushForInvoiceItems(
+    $invoiceItemIds,
+    $message,
+    $title = "ORI : Order Update",
+    $includeProductNames = false
+)
 {
     $invoiceItemIds = array_values(array_unique(array_filter(
         array_map('intval', (array) $invoiceItemIds),
@@ -347,10 +416,44 @@ function sendCustomerPushForInvoiceItems($invoiceItemIds, $message, $title = "OR
              WHERE ii.id IN ($placeholders)",
             $invoiceItemIds
         );
+        $productNamesByCustomer = [];
+        if ($includeProductNames) {
+            try {
+                $productRows = R::getAll(
+                    "SELECT i.customer_id,
+                            COALESCE(NULLIF(TRIM(ii.name), ''), p.name) AS product_name
+                     FROM invoice_item ii
+                     INNER JOIN invoice i ON i.id = ii.invoice_id
+                     LEFT JOIN product_variance pv ON pv.id = ii.product_variance_id
+                     LEFT JOIN product p ON p.id = COALESCE(NULLIF(ii.product_id, 0), pv.product_id)
+                     WHERE ii.id IN ($placeholders)",
+                    $invoiceItemIds
+                );
+                foreach ($productRows as $productRow) {
+                    $customerId = (int) $productRow['customer_id'];
+                    $productName = isset($productRow['product_name'])
+                        ? trim((string) $productRow['product_name'])
+                        : '';
+                    if ($customerId > 0 && $productName !== '') {
+                        $productNamesByCustomer[$customerId][] = $productName;
+                    }
+                }
+            } catch (Throwable $error) {
+                error_log('Could not load customer invoice item product names: ' . $error->getMessage());
+            }
+        }
 
         $sent = 0;
         foreach ($customers as $customer) {
-            if (sendCustomerPush($customer['customer_id'], $message, $title) !== false) {
+            $customerMessage = $message;
+            $customerId = (int) $customer['customer_id'];
+            if (isset($productNamesByCustomer[$customerId])) {
+                $productList = formatOrderNotificationProductNames($productNamesByCustomer[$customerId]);
+                if ($productList !== '') {
+                    $customerMessage = rtrim(rtrim($customerMessage), '.') . ' Products: ' . $productList . '.';
+                }
+            }
+            if (sendCustomerPush($customerId, $customerMessage, $title) !== false) {
                 $sent++;
             }
         }

@@ -103,6 +103,9 @@ if (isset($post->bulk_action)) {
   $selectedOrderIds = array_values(array_unique(array_filter($selectedOrderIds)));
   $processedOrders = 0;
   $bulkApprovalWarnings = [];
+  $confirmedOrderIds = [];
+  $confirmedProductNames = [];
+  $confirmedCustomerNotifications = [];
 
   foreach ($selectedOrderIds as $selectedOrderId) {
     $orderBean = R::load('customer_order', $selectedOrderId);
@@ -136,22 +139,74 @@ if (isset($post->bulk_action)) {
     }
 
     $lastInvoiceId = 0;
+    $orderProductNames = [];
     foreach ($itemsBeans as $item) {
-      $lastInvoiceId = $createSingleItemInvoice($orderBean, $item) ?: $lastInvoiceId;
+      $invoiceId = $createSingleItemInvoice($orderBean, $item);
+      if ($invoiceId) {
+        $lastInvoiceId = $invoiceId;
+        $productName = isset($item->name) ? trim((string)$item->name) : '';
+        if ($productName === '' && isset($item->product_id) && (int)$item->product_id > 0) {
+          $product = R::load('product', (int)$item->product_id);
+          $productName = ($product && $product->id) ? trim((string)$product->name) : '';
+        }
+        if ($productName !== '') {
+          $orderProductNames[] = $productName;
+        }
+      }
     }
 
     if ($lastInvoiceId) {
       $orderBean->status = 'ordered';
       $orderBean->invoice_id = $lastInvoiceId;
       R::store($orderBean);
-      $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
-      sendPushToUsersForTemplate(
-        'confirm_order',
-        "Customer order #{$selectedOrderId} has been confirmed.",
-        'Order Confirmed'
+      $confirmedOrderIds[] = $selectedOrderId;
+      $confirmedProductNames = array_merge($confirmedProductNames, $orderProductNames);
+      $customerId = (int)$orderBean->customer_id;
+      if (!isset($confirmedCustomerNotifications[$customerId])) {
+        $confirmedCustomerNotifications[$customerId] = [
+          'order_ids' => [],
+          'product_names' => [],
+        ];
+      }
+      $confirmedCustomerNotifications[$customerId]['order_ids'][] = $selectedOrderId;
+      $confirmedCustomerNotifications[$customerId]['product_names'] = array_merge(
+        $confirmedCustomerNotifications[$customerId]['product_names'],
+        $orderProductNames
       );
       $processedOrders++;
     }
+  }
+
+  foreach ($confirmedCustomerNotifications as $customerId => $customerData) {
+    $productList = formatOrderNotificationProductNames($customerData['product_names']);
+    $confirmedDescription = $productList !== ''
+      ? $productList
+      : '#' . implode(', #', $customerData['order_ids']);
+    $customerOrderCount = count($customerData['order_ids']);
+    $customerMessage = $customerOrderCount === 1
+      ? 'Your order has been confirmed: ' . $confirmedDescription . '.'
+      : $customerOrderCount . ' of your orders have been confirmed: ' . $confirmedDescription . '.';
+    sendCustomerPush(
+      $customerId,
+      $customerMessage,
+      $customerOrderCount === 1 ? 'Order Confirmed' : 'Orders Confirmed'
+    );
+  }
+
+  if ($confirmedOrderIds) {
+    $productList = formatOrderNotificationProductNames($confirmedProductNames);
+    $confirmedDescription = $productList !== ''
+      ? $productList
+      : '#' . implode(', #', $confirmedOrderIds);
+    $confirmedCount = count($confirmedOrderIds);
+    $confirmationMessage = $confirmedCount . ' customer order'
+      . ($confirmedCount === 1 ? '' : 's')
+      . ' confirmed: ' . $confirmedDescription . '.';
+    sendPushToUsersForTemplate(
+      'confirm_order',
+      $confirmationMessage,
+      $confirmedCount === 1 ? 'Order Confirmed' : 'Orders Confirmed'
+    );
   }
 
   if ($bulkAction === 'approve' || $bulkAction === 'delete') {

@@ -72,10 +72,14 @@ if (isset($post) && !empty($post->bulk_approve)) {
     $itemIds = array_values(array_unique(array_filter($itemIds)));
     $bulkApprovedOrders = 0;
     $bulkApprovedItems = 0;
+    $bulkConfirmedOrderIds = [];
+    $bulkConfirmedProductNames = [];
+    $bulkCustomerNotifications = [];
 
     if ($itemIds) {
         $itemIdList = implode(',', $itemIds);
         $itemsSql = "SELECT i.id, i.customer_order_id, i.product_id, i.product_variance_id, i.quantity, i.price,
+                            i.name AS product_name,
                             co.customer_id, co.invoice_date
                        FROM customer_order_item i
                        INNER JOIN customer_order co ON co.id = i.customer_order_id
@@ -100,6 +104,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
 
         foreach ($ordersToApprove as $orderId => $orderData) {
             $approvedItemIds = [];
+            $orderProductNames = [];
             foreach ($orderData['items'] as $item) {
                 $invoiceId = $createOrderItemInvoice(
                     $orderId,
@@ -110,6 +115,15 @@ if (isset($post) && !empty($post->bulk_approve)) {
                 if ($invoiceId) {
                     $approvedItemIds[] = (int)$item['id'];
                     $bulkApprovedItems++;
+                    $productName = isset($item['product_name']) ? trim((string)$item['product_name']) : '';
+                    if ($productName === '' && !empty($item['product_id'])) {
+                        $product = R::load('product', (int)$item['product_id']);
+                        $productName = ($product && $product->id) ? trim((string)$product->name) : '';
+                    }
+                    if ($productName !== '') {
+                        $bulkConfirmedProductNames[] = $productName;
+                        $orderProductNames[] = $productName;
+                    }
                 }
             }
 
@@ -124,26 +138,60 @@ if (isset($post) && !empty($post->bulk_approve)) {
                     mysqli_query($c, "DELETE FROM customer_order WHERE id = " . (int)$orderId);
                 }
 
-                if (function_exists('orderadminNotifyCustomer')) {
-                    try {
-                        orderadminNotifyCustomer(
-                            $orderData['customer_id'],
-                            "Items from your order #{$orderId} have been approved.",
-                            'Order Approved'
-                        );
-                    } catch (Throwable $error) {
-                        error_log('Bulk order approval push failed: ' . $error->getMessage());
-                    }
+                $customerId = (int)$orderData['customer_id'];
+                if (!isset($bulkCustomerNotifications[$customerId])) {
+                    $bulkCustomerNotifications[$customerId] = [
+                        'order_ids' => [],
+                        'product_names' => [],
+                    ];
                 }
-                if (function_exists('orderadminNotifyUsersForTemplate')) {
-                    orderadminNotifyUsersForTemplate(
-                        'confirm_order',
-                        "Customer order #{$orderId} has been confirmed.",
-                        'Order Confirmed'
-                    );
-                }
+                $bulkCustomerNotifications[$customerId]['order_ids'][] = (int)$orderId;
+                $bulkCustomerNotifications[$customerId]['product_names'] = array_merge(
+                    $bulkCustomerNotifications[$customerId]['product_names'],
+                    $orderProductNames
+                );
+                $bulkConfirmedOrderIds[] = (int)$orderId;
                 $bulkApprovedOrders++;
             }
+        }
+
+        foreach ($bulkCustomerNotifications as $customerId => $customerData) {
+            if (!function_exists('orderadminNotifyCustomer')) {
+                break;
+            }
+            $productList = orderadminFormatNotificationProductNames($customerData['product_names']);
+            $confirmedDescription = $productList !== ''
+                ? $productList
+                : '#' . implode(', #', $customerData['order_ids']);
+            $customerOrderCount = count($customerData['order_ids']);
+            $customerMessage = $customerOrderCount === 1
+                ? 'Your order has been confirmed: ' . $confirmedDescription . '.'
+                : $customerOrderCount . ' of your orders have been confirmed: ' . $confirmedDescription . '.';
+            try {
+                orderadminNotifyCustomer(
+                    $customerId,
+                    $customerMessage,
+                    $customerOrderCount === 1 ? 'Order Confirmed' : 'Orders Confirmed'
+                );
+            } catch (Throwable $error) {
+                error_log('Bulk order approval push failed: ' . $error->getMessage());
+            }
+        }
+
+        if ($bulkConfirmedOrderIds && function_exists('orderadminNotifyUsersForTemplate')) {
+            $productList = orderadminFormatNotificationProductNames($bulkConfirmedProductNames);
+            $confirmedDescription = $productList !== ''
+                ? $productList
+                : '#' . implode(', #', $bulkConfirmedOrderIds);
+            $confirmedCount = count($bulkConfirmedOrderIds);
+            $confirmationMessage = $confirmedCount . ' customer order'
+                . ($confirmedCount === 1 ? '' : 's')
+                . ' confirmed: ' . $confirmedDescription . '.';
+            orderadminNotifyUsersForTemplate(
+                'confirm_order',
+                $confirmationMessage,
+                $confirmedCount === 1 ? 'Order Confirmed' : 'Orders Confirmed'
+            );
         }
     }
 

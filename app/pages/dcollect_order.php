@@ -34,19 +34,24 @@ if(isset($post->assign) && nn($post->delivery_staff)){
   }
   
   if ($selectedIids) {
+    $productList = formatOrderNotificationProductNames(getInvoiceItemProductNames($selectedIids));
+    if ($productList === '') {
+      $productList = count($selectedIids) . ' selected items';
+    }
     sendPushToDeliveryStaff(
       $deliveryStaff,
-      'You have been assigned new items for delivery.',
+      "You have been assigned these products for delivery: {$productList}.",
       'New Delivery Assignment'
     );
     sendCustomerPushForInvoiceItems(
       $selectedIids,
       "Your order has been assigned to {$deliveryStaff} for delivery.",
-      'Delivery Assigned'
+      'Delivery Assigned',
+      true
     );
     sendPushToUsersForTemplate(
       'assigned_order',
-      "Customer order items have been assigned to {$deliveryStaff} for delivery.",
+      "Items assigned to {$deliveryStaff} for delivery: {$productList}.",
       'Order Assigned'
     );
     redir("?assigned=1");
