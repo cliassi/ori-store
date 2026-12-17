@@ -193,6 +193,7 @@ if (METHOD == 'edit' && defined('ID')) {
         ? R::findOne('staff_salary', 'name=?', [$salesmanName])
         : null;
 
+      $createdCustomerOrderCount = 0;
       foreach ($customerOrderItems as $orderItem) {
         $orderBean = R::dispense('customer_order');
         $orderBean->status = 'New';
@@ -229,7 +230,18 @@ if (METHOD == 'edit' && defined('ID')) {
         $itemBean->branch_id = isset($branch_id)
           ? (int)$branch_id
           : (isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1);
-        R::store($itemBean);
+        $itemId = R::store($itemBean);
+        if ((int)$orderId > 0 && (int)$itemId > 0) {
+          $createdCustomerOrderCount++;
+        }
+      }
+
+      if ($createdCustomerOrderCount > 0) {
+        sendPushToUsersForTemplate(
+          'customer_pending_order',
+          'A new customer order is pending delivery processing.',
+          'Customer Order Pending'
+        );
       }
 
       redir(ROOT . "/customer/details/$customer_id");
