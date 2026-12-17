@@ -4,6 +4,19 @@ $totpResetCsrfKey = APP . '_totp_reset_csrf';
 $mobileLogoutMessage = '';
 $mobileLogoutCsrfKey = APP . '_mobile_logout_csrf';
 $mobileLogoutFlashKey = APP . '_mobile_logout_flash';
+$notificationSettingsMessage = '';
+$notificationSettingsTargetUserId = 0;
+$notificationSettingsRestoreScroll = 0;
+$notificationSettingsCsrfKey = APP . '_notification_settings_csrf';
+$notificationSettingsCsrf = '';
+$notificationSchemaReady = false;
+$notificationTemplates = array();
+$notificationSettings = array();
+$notificationRolesByUser = array();
+$notificationTemplateKeysByRole = array(
+	'Delivery Staff' => array('assigned_order'),
+	'Store Staff' => array('customer_pending_order', 'collected_order', 'completed_delivery_order')
+);
 
 if (isset($_SESSION[$mobileLogoutFlashKey])) {
 	$mobileLogoutMessage = (string) $_SESSION[$mobileLogoutFlashKey];
@@ -15,6 +28,281 @@ if ((int) uid() === 1 && !isset($_SESSION[$mobileLogoutCsrfKey])) {
 		$_SESSION[$mobileLogoutCsrfKey] = bin2hex(random_bytes(32));
 	} catch (Throwable $error) {
 		$_SESSION[$mobileLogoutCsrfKey] = '';
+	}
+}
+
+if ((int) uid() === 1) {
+	if (!isset($_SESSION[$notificationSettingsCsrfKey])) {
+		try {
+			$_SESSION[$notificationSettingsCsrfKey] = bin2hex(random_bytes(32));
+		} catch (Throwable $error) {
+			$_SESSION[$notificationSettingsCsrfKey] = '';
+		}
+	}
+	$notificationSettingsCsrf = (string) $_SESSION[$notificationSettingsCsrfKey];
+
+	global $c;
+	if (isset($c) && $c instanceof mysqli) {
+		try {
+			$tableResult = $c->query(
+				"SELECT table_name FROM information_schema.tables
+				 WHERE table_schema = DATABASE()
+				 AND table_name IN ('notification_template', 'user_notification_setting')"
+			);
+			$foundTables = array();
+			if ($tableResult) {
+				while ($table = $tableResult->fetch_assoc()) {
+					$foundTables[(string) $table['table_name']] = true;
+				}
+				$tableResult->free();
+			}
+			$notificationSchemaReady = isset($foundTables['notification_template'])
+				&& isset($foundTables['user_notification_setting']);
+
+			if ($notificationSchemaReady) {
+				$templateResult = $c->query(
+					'SELECT id, template_key, name, message FROM notification_template ORDER BY name, id'
+				);
+				$settingsResult = $c->query(
+					'SELECT user_id, role_id, template_id, is_enabled FROM user_notification_setting'
+				);
+				if (!$templateResult || !$settingsResult) {
+					throw new RuntimeException('Could not load notification settings.');
+				}
+				while ($template = $templateResult->fetch_assoc()) {
+					$notificationTemplates[] = array(
+						'id' => (int) $template['id'],
+						'template_key' => (string) $template['template_key'],
+						'name' => (string) $template['name'],
+						'message' => (string) $template['message']
+					);
+				}
+				while ($setting = $settingsResult->fetch_assoc()) {
+					$notificationSettings[(int) $setting['user_id']][(int) $setting['role_id']][(int) $setting['template_id']]
+						= (int) $setting['is_enabled'] === 1;
+				}
+				$templateResult->free();
+				$settingsResult->free();
+			}
+
+			$roleResult = $c->query(
+				'SELECT ur.ur_user_id AS user_id, r.id AS role_id, r.r_name AS role_name
+				 FROM sys_user_role ur
+				 INNER JOIN sys_role r ON r.id = ur.ur_role_id
+				 ORDER BY r.r_name'
+			);
+			if ($roleResult) {
+				while ($role = $roleResult->fetch_assoc()) {
+					$notificationRolesByUser[(int) $role['user_id']][] = array(
+						'role_id' => (int) $role['role_id'],
+						'role_name' => (string) $role['role_name']
+					);
+				}
+				$roleResult->free();
+			}
+		} catch (Throwable $error) {
+			$notificationSchemaReady = false;
+			error_log('Could not load user notification settings: ' . $error->getMessage());
+		}
+	}
+}
+
+if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
+	$rawPostedUserId = is_scalar($_POST['notification_settings_user'])
+		? $_POST['notification_settings_user']
+		: '';
+	$postedUserId = filter_var(
+		$rawPostedUserId,
+		FILTER_VALIDATE_INT,
+		array('options' => array('min_range' => 2))
+	);
+	$rawScrollPosition = isset($_POST['notification_scroll_y']) && is_scalar($_POST['notification_scroll_y'])
+		? $_POST['notification_scroll_y']
+		: '0';
+	$notificationSettingsRestoreScroll = filter_var(
+		$rawScrollPosition,
+		FILTER_VALIDATE_INT
+	);
+	$notificationSettingsRestoreScroll = $notificationSettingsRestoreScroll === false
+		? 0
+		: max(0, (int) $notificationSettingsRestoreScroll);
+
+	if ($postedUserId !== false) {
+		$notificationSettingsTargetUserId = (int) $postedUserId;
+	}
+
+	$postedCsrf = isset($_POST['notification_settings_csrf']) && is_scalar($_POST['notification_settings_csrf'])
+		? (string) $_POST['notification_settings_csrf']
+		: '';
+	$notificationAction = isset($_POST['notification_action']) && is_scalar($_POST['notification_action'])
+		? (string) $_POST['notification_action']
+		: '';
+
+	if (!$notificationSchemaReady && $notificationAction !== 'disable') {
+		$notificationSettingsMessage = 'Notification settings tables are not installed or could not be read.';
+	} elseif (
+		$postedUserId === false
+		|| $notificationSettingsCsrf === ''
+		|| !hash_equals($notificationSettingsCsrf, $postedCsrf)
+	) {
+		$notificationSettingsMessage = 'The notification settings request was rejected. Refresh the page and try again.';
+	} elseif (!in_array($notificationAction, array('enable', 'save', 'disable'), true)) {
+		$notificationSettingsMessage = 'Invalid notification settings action.';
+	} else {
+		global $c;
+		$userCheck = $c->prepare('SELECT id FROM sys_user WHERE id = ? AND id > 1 LIMIT 1');
+		$userFound = false;
+		if ($userCheck) {
+			$userCheck->bind_param('i', $notificationSettingsTargetUserId);
+			$userCheck->execute();
+			$userResult = $userCheck->get_result();
+			$userFound = $userResult && $userResult->num_rows === 1;
+			$userCheck->close();
+		}
+
+		if (!$userFound) {
+			$notificationSettingsMessage = 'User not found.';
+		} else {
+			$eligibleTemplatesByRole = array();
+			foreach (isset($notificationRolesByUser[$notificationSettingsTargetUserId])
+				? $notificationRolesByUser[$notificationSettingsTargetUserId]
+				: array() as $role) {
+				$roleKeys = isset($notificationTemplateKeysByRole[$role['role_name']])
+					? $notificationTemplateKeysByRole[$role['role_name']]
+					: array();
+				$roleTemplates = array();
+				foreach ($notificationTemplates as $template) {
+					if (in_array($template['template_key'], $roleKeys, true)) {
+						$roleTemplates[] = $template;
+					}
+				}
+				if ($roleTemplates) {
+					$eligibleTemplatesByRole[(int) $role['role_id']] = array(
+						'role_name' => $role['role_name'],
+						'templates' => $roleTemplates
+					);
+				}
+			}
+
+			$postedTemplates = isset($_POST['notification_templates']) && is_array($_POST['notification_templates'])
+				? $_POST['notification_templates']
+				: array();
+			$selectedTemplatesByRole = array();
+			$hasSelectedTemplate = false;
+			foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
+				$rawIds = isset($postedTemplates[$roleId]) && is_array($postedTemplates[$roleId])
+					? $postedTemplates[$roleId]
+					: array();
+				$allowedTemplateIds = array();
+				foreach ($roleGroup['templates'] as $template) {
+					$allowedTemplateIds[] = (int) $template['id'];
+				}
+				$selectedIds = array();
+				foreach ($rawIds as $rawId) {
+					if (!is_scalar($rawId)) {
+						continue;
+					}
+					$templateId = filter_var($rawId, FILTER_VALIDATE_INT);
+					if (
+						$templateId !== false
+						&& $templateId > 0
+						&& in_array((int) $templateId, $allowedTemplateIds, true)
+					) {
+						$selectedIds[] = (int) $templateId;
+					}
+				}
+				$selectedTemplatesByRole[$roleId] = array_values(array_unique($selectedIds));
+				if ($selectedTemplatesByRole[$roleId]) {
+					$hasSelectedTemplate = true;
+				}
+			}
+
+			if ($notificationAction === 'enable' && !$hasSelectedTemplate) {
+				$notificationSettingsMessage = 'Select at least one notification template before turning notifications on.';
+			} elseif (!$eligibleTemplatesByRole && $notificationAction !== 'disable') {
+				$notificationSettingsMessage = 'No notification templates are configured for this user role.';
+			} else {
+				$transactionStarted = false;
+				$savedTemplateStates = array();
+				try {
+					$transactionStarted = $c->begin_transaction();
+					if (!$transactionStarted) {
+						throw new RuntimeException('Could not start the notification settings transaction.');
+					}
+
+					if ($notificationAction !== 'disable') {
+						$saveSetting = $c->prepare(
+							'INSERT INTO user_notification_setting (user_id, role_id, template_id, is_enabled)
+							 VALUES (?, ?, ?, ?)
+							 ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled), updated_at = CURRENT_TIMESTAMP'
+						);
+						if (!$saveSetting) {
+							throw new RuntimeException('Could not prepare notification setting save.');
+						}
+
+						foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
+							foreach ($roleGroup['templates'] as $template) {
+								$templateId = (int) $template['id'];
+								$isEnabled = in_array(
+									$templateId,
+									$selectedTemplatesByRole[$roleId],
+									true
+								) ? 1 : 0;
+								$saveSetting->bind_param(
+									'iiii',
+									$notificationSettingsTargetUserId,
+									$roleId,
+									$templateId,
+									$isEnabled
+								);
+								if (!$saveSetting->execute()) {
+									throw new RuntimeException('Could not save a notification template selection.');
+								}
+								$savedTemplateStates[$roleId][$templateId] = $isEnabled === 1;
+							}
+						}
+						$saveSetting->close();
+					}
+
+					$masterEnabled = $notificationAction === 'disable'
+						? 0
+						: ($hasSelectedTemplate ? 1 : 0);
+					$saveMaster = $c->prepare('UPDATE sys_user SET order_notification = ? WHERE id = ?');
+					if (!$saveMaster) {
+						throw new RuntimeException('Could not prepare the master notification setting update.');
+					}
+					$saveMaster->bind_param('ii', $masterEnabled, $notificationSettingsTargetUserId);
+					if (!$saveMaster->execute()) {
+						throw new RuntimeException('Could not update the master notification setting.');
+					}
+					$saveMaster->close();
+					if (!$c->commit()) {
+						throw new RuntimeException('Could not commit notification settings.');
+					}
+					foreach ($savedTemplateStates as $roleId => $templateStates) {
+						foreach ($templateStates as $templateId => $isEnabled) {
+							$notificationSettings[$notificationSettingsTargetUserId][$roleId][$templateId] = $isEnabled;
+						}
+					}
+
+					if ($notificationAction === 'disable') {
+						$notificationSettingsMessage = 'Notifications turned off. Your template selections were preserved.';
+					} elseif (!$hasSelectedTemplate) {
+						$notificationSettingsMessage = 'No templates selected. Notifications are now turned off.';
+					} else {
+						$notificationSettingsMessage = $notificationAction === 'enable'
+							? 'Notifications turned on and template selections saved.'
+							: 'Notification template selections saved.';
+					}
+				} catch (Throwable $error) {
+					if ($transactionStarted) {
+						$c->rollback();
+					}
+					error_log('Could not save user notification settings: ' . $error->getMessage());
+					$notificationSettingsMessage = 'Could not save notification settings.';
+				}
+			}
+		}
 	}
 }
 
@@ -159,9 +447,6 @@ if (uid() == 1) {
 			redir("/store/user");
 		}
 	}
-	if (isset($get->notify) && isset($get->uid)) {
-		update("sys_user", "order_notification='$get->notify'", "id=" . ($get->uid + 0));
-	}
 }
 if (uid() == 1 && isset($get->loginas)) {
 	$get->loginas = $get->loginas + 0;
@@ -234,36 +519,87 @@ while ($user = mysqli_fetch_object($users)) {
 	print "<td>$user->u_pin</td>";
 	print "<td>$user->pass</td>";
 	$userId = (int) $user->id;
-	$notificationTooltipId = 'notification-details-' . $userId;
-	$userRoles = array_map('trim', explode(',', (string) $user->roles));
-	$notificationOptions = array();
-	if (in_array('Delivery Staff', $userRoles, true)) {
-		$notificationOptions[] = array('Assigned Order', 'Delivery Staff');
-	}
-	if (in_array('Store Staff', $userRoles, true)) {
-		$notificationOptions[] = array('Customer Pending Order', 'Store Staff');
-		$notificationOptions[] = array('Collected Order', 'Store Staff');
-		$notificationOptions[] = array('Completed Delivery Order', 'Store Staff');
-	}
 	$notificationEnabled = (int) $user->order_notification === 1;
 	$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
-	$nextNotificationState = $notificationEnabled ? '0' : '1';
-	print "<td class='text-center notification-cell'>";
-	print "<a href='#$notificationTooltipId' aria-controls='$notificationTooltipId'>$notificationLabel</a>";
-	print "<div id='$notificationTooltipId' class='notification-tooltip' role='dialog' aria-label='Notification types for $notificationLabel'>";
-	print "<a class='notification-tooltip-close' href='#' aria-label='Close notification details'>&times;</a>";
-	print "<strong>Notification types</strong>";
-	print "<p>Master setting: " . ($notificationEnabled ? 'Enabled' : 'Disabled') . " for the listed types.</p>";
-	if ($notificationOptions) {
-		foreach ($notificationOptions as $notificationOption) {
-			$checked = $notificationEnabled ? ' checked' : '';
-			print "<label class='notification-option'><input type='checkbox' disabled$checked><span>" . htmlspecialchars($notificationOption[0], ENT_QUOTES, 'UTF-8') . "</span><small>" . htmlspecialchars($notificationOption[1], ENT_QUOTES, 'UTF-8') . "</small></label>";
+	$notificationModalId = 'notification-modal-' . $userId;
+	$notificationGroups = array();
+	if ($notificationSchemaReady && isset($notificationRolesByUser[$userId])) {
+		foreach ($notificationRolesByUser[$userId] as $role) {
+			$roleKeys = isset($notificationTemplateKeysByRole[$role['role_name']])
+				? $notificationTemplateKeysByRole[$role['role_name']]
+				: array();
+			$roleTemplates = array();
+			foreach ($notificationTemplates as $template) {
+				if (in_array($template['template_key'], $roleKeys, true)) {
+					$roleTemplates[] = $template;
+				}
+			}
+			if ($roleTemplates) {
+				$notificationGroups[] = array(
+					'role_id' => (int) $role['role_id'],
+					'role_name' => $role['role_name'],
+					'templates' => $roleTemplates
+				);
+			}
 		}
-	} else {
-		print "<p>No notification types are configured for this role.</p>";
 	}
-	print "<a class='notification-toggle' href='?notify=$nextNotificationState&amp;uid=$userId#$notificationTooltipId'>" . ($notificationEnabled ? 'Turn off notifications' : 'Turn on notifications') . "</a>";
-	print "</div></td>";
+
+	print "<td class='text-center'>";
+	if ((int) uid() === 1) {
+		print "<button type='button' class='notification-open' data-notification-open='$notificationModalId' aria-haspopup='dialog' aria-controls='$notificationModalId'>$notificationLabel</button>";
+		print "<div id='$notificationModalId' class='notification-modal' hidden>";
+		print "<div class='notification-modal-backdrop' data-notification-close></div>";
+		print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='notification-title-$userId' tabindex='-1'>";
+		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Master setting: " . ($notificationEnabled ? 'Enabled' : 'Disabled') . "</p></div>";
+		print "<button type='button' class='notification-close' data-notification-close aria-label='Close notification settings'>&times;</button></header>";
+
+		if ($notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== '') {
+			print "<p class='notification-save-message' role='status'>" . htmlspecialchars($notificationSettingsMessage, ENT_QUOTES, 'UTF-8') . "</p>";
+		}
+
+		if (!$notificationSchemaReady) {
+			print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
+		} elseif (!$notificationGroups) {
+			print "<p class='notification-empty'>No notification templates are configured for this user's roles. Check the template seed rows and role keys.</p>";
+		} else {
+			print "<form method='post' class='notification-settings-form'>";
+			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
+			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
+			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+			foreach ($notificationGroups as $group) {
+				$roleId = (int) $group['role_id'];
+				print "<fieldset class='notification-role-group'><legend>" . htmlspecialchars($group['role_name'], ENT_QUOTES, 'UTF-8') . "</legend>";
+				foreach ($group['templates'] as $template) {
+					$templateId = (int) $template['id'];
+					$checked = !empty($notificationSettings[$userId][$roleId][$templateId]) ? ' checked' : '';
+					print "<label class='notification-template-option'>";
+					print "<input type='checkbox' name='notification_templates[$roleId][]' value='$templateId'$checked>";
+					print "<span><strong>" . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</strong><small>" . htmlspecialchars($template['message'], ENT_QUOTES, 'UTF-8') . "</small></span>";
+					print "</label>";
+				}
+				print "</fieldset>";
+			}
+			print "<footer class='notification-dialog-actions'>";
+			if ($notificationEnabled) {
+				print "<button type='submit' name='notification_action' value='save' class='notification-save'>Save changes</button>";
+				print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button>";
+			} else {
+				print "<button type='submit' name='notification_action' value='enable' class='notification-save'>Turn on and save</button>";
+			}
+			print "</footer></form>";
+		}
+		if ((!$notificationSchemaReady || !$notificationGroups) && $notificationEnabled) {
+			print "<form method='post' class='notification-settings-form notification-disable-form'>";
+			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
+			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
+			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+			print "<button type='submit' name='notification_action' value='disable' class='notification-disable'>Turn off</button></form>";
+		}
+		print "</section></div>";
+	} else {
+		print htmlspecialchars($notificationLabel, ENT_QUOTES, 'UTF-8');
+	}
+	print "</td>";
 
 	// print "<td>$avatar</td>";
 	print "<td>$user->roles</td>";
@@ -321,76 +657,250 @@ if ($mobileLogoutMessage !== '') {
 	.w30 {
 		width: 30px;
 	}
-	.notification-cell {
-		position: relative;
+	.notification-open {
+		padding: 4px 8px;
+		border: 0;
+		background: transparent;
+		color: #2563eb;
+		text-decoration: underline;
 	}
-	.notification-tooltip {
-		display: none;
-		position: absolute;
-		z-index: 1050;
-		top: calc(100% + 8px);
-		left: 50%;
-		width: min(290px, calc(100vw - 32px));
-		padding: 14px;
-		transform: translateX(-50%);
-		border: 1px solid #d8dee8;
-		border-radius: 8px;
-		background: #fff;
-		box-shadow: 0 8px 24px rgba(20, 32, 48, .2);
-		color: #243041;
-		text-align: left;
-		white-space: normal;
+	.notification-modal[hidden] {
+		display: none !important;
 	}
-	.notification-tooltip:target {
-		display: block;
-	}
-	.notification-tooltip > p {
-		margin: 6px 0 10px;
-		color: #64748b;
-		font-size: 12px;
-	}
-	.notification-tooltip-close {
-		position: absolute;
-		top: 6px;
-		right: 9px;
-		color: #64748b;
-		font-size: 20px;
-		line-height: 1;
-		text-decoration: none;
-	}
-	.notification-option {
+	.notification-modal {
+		position: fixed;
+		inset: 0;
+		z-index: 30000;
 		display: flex;
 		align-items: center;
+		justify-content: center;
+		padding: 16px;
+	}
+	.notification-modal-backdrop {
+		position: absolute;
+		inset: 0;
+		background: rgba(15, 23, 42, .48);
+	}
+	.notification-dialog {
+		position: relative;
+		z-index: 1;
+		width: min(560px, 100%);
+		max-height: calc(100vh - 32px);
+		overflow-y: auto;
+		padding: 22px;
+		border: 1px solid #d8dee8;
+		border-radius: 14px;
+		background: #fff;
+		box-shadow: 0 16px 48px rgba(15, 23, 42, .24);
+		color: #243041;
+	}
+	.notification-dialog-header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 16px;
+		margin-bottom: 16px;
+	}
+	.notification-dialog-header h2 {
+		margin: 0 0 5px;
+		font-size: 22px;
+	}
+	.notification-dialog-header p,
+	.notification-empty {
+		margin: 0;
+		color: #64748b;
+		font-size: 14px;
+	}
+	.notification-close {
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: #64748b;
+		font-size: 28px;
+		line-height: 1;
+	}
+	.notification-save-message {
+		margin: 0 0 14px;
+		padding: 9px 12px;
+		border-radius: 6px;
+		background: #eff6ff;
+		color: #1d4ed8;
+	}
+	.notification-role-group {
+		margin: 0 0 14px;
+		padding: 12px;
+		border: 1px solid #e2e8f0;
+		border-radius: 8px;
+	}
+	.notification-role-group legend {
+		padding: 0 6px;
+		color: #334155;
+		font-size: 13px;
+		font-weight: 700;
+	}
+	.notification-template-option {
+		display: flex;
+		align-items: flex-start;
 		gap: 8px;
-		padding: 7px 0;
+		padding: 10px 0;
 		border-top: 1px solid #eef1f5;
 		font-size: 13px;
 	}
-	.notification-option input {
-		margin: 0;
+	.notification-template-option:first-of-type {
+		border-top: 0;
+	}
+	.notification-template-option input {
+		margin: 2px 0 0;
 		accent-color: #2563eb;
 	}
-	.notification-option small {
-		margin-left: auto;
-		color: #64748b;
-		font-size: 11px;
-		white-space: nowrap;
+	.notification-template-option span {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
 	}
-	.notification-toggle {
-		display: inline-block;
-		margin-top: 10px;
-		padding: 6px 10px;
-		border-radius: 5px;
+	.notification-template-option small {
+		color: #64748b;
+		font-size: 12px;
+	}
+	.notification-dialog-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 18px;
+	}
+	.notification-save,
+	.notification-disable {
+		padding: 9px 13px;
+		border: 0;
+		border-radius: 6px;
+		font-weight: 600;
+	}
+	.notification-save {
 		background: #2563eb;
 		color: #fff;
-		font-size: 12px;
-		text-decoration: none;
 	}
-	.notification-toggle:hover {
-		background: #1d4ed8;
-		color: #fff;
+	.notification-disable {
+		background: #e2e8f0;
+		color: #334155;
+	}
+	.notification-disable-form {
+		margin-top: 14px;
+		text-align: right;
+	}
+	@media (max-width: 600px) {
+		.notification-dialog {
+			width: 100%;
+			padding: 18px;
+		}
+		.notification-dialog-actions > button {
+			flex: 1 1 auto;
+		}
 	}
 </style>
 <script type="text/javascript">
 	$(".fa-trash").parent().addClass('protected-link');
+
+	(function () {
+		var activeModal = null;
+		var activeTrigger = null;
+		var savedScrollY = 0;
+		var previousBodyStyles = null;
+
+		function openModal(modal, trigger) {
+			if (!modal || activeModal) {
+				return;
+			}
+
+			savedScrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
+			activeTrigger = trigger || null;
+			previousBodyStyles = {
+				position: document.body.style.position,
+				top: document.body.style.top,
+				left: document.body.style.left,
+				right: document.body.style.right,
+				width: document.body.style.width,
+				overflow: document.body.style.overflow
+			};
+			modal.hidden = false;
+			activeModal = modal;
+			document.body.style.position = 'fixed';
+			document.body.style.top = '-' + savedScrollY + 'px';
+			document.body.style.left = '0';
+			document.body.style.right = '0';
+			document.body.style.width = '100%';
+			document.body.style.overflow = 'hidden';
+
+			var dialog = modal.querySelector('.notification-dialog');
+			if (dialog) {
+				try {
+					dialog.focus({ preventScroll: true });
+				} catch (error) {
+					dialog.focus();
+				}
+			}
+		}
+
+		function closeModal() {
+			if (!activeModal) {
+				return;
+			}
+
+			activeModal.hidden = true;
+			activeModal = null;
+			if (previousBodyStyles) {
+				Object.keys(previousBodyStyles).forEach(function (property) {
+					document.body.style[property] = previousBodyStyles[property];
+				});
+			}
+			window.scrollTo(0, savedScrollY);
+			if (activeTrigger && activeTrigger.isConnected) {
+				try {
+					activeTrigger.focus({ preventScroll: true });
+				} catch (error) {
+					activeTrigger.focus();
+				}
+			}
+			activeTrigger = null;
+		}
+
+		document.addEventListener('click', function (event) {
+			var openButton = event.target.closest('[data-notification-open]');
+			if (openButton) {
+				openModal(
+					document.getElementById(openButton.getAttribute('data-notification-open')),
+					openButton
+				);
+				return;
+			}
+
+			if (activeModal && event.target.closest('[data-notification-close]')) {
+				closeModal();
+			}
+		});
+
+		document.addEventListener('keydown', function (event) {
+			if (event.key === 'Escape') {
+				closeModal();
+			}
+		});
+
+		document.querySelectorAll('.notification-settings-form').forEach(function (form) {
+			form.addEventListener('submit', function () {
+				var scrollInput = form.querySelector('[name="notification_scroll_y"]');
+				if (scrollInput) {
+					scrollInput.value = String(savedScrollY || window.pageYOffset || document.documentElement.scrollTop || 0);
+				}
+			});
+		});
+
+		var reopenUserId = <?php echo (int) $notificationSettingsTargetUserId; ?>;
+		var restoreScrollY = <?php echo (int) $notificationSettingsRestoreScroll; ?>;
+		if (reopenUserId > 0) {
+			window.scrollTo(0, restoreScrollY);
+			window.requestAnimationFrame(function () {
+				openModal(document.getElementById('notification-modal-' + reopenUserId), null);
+			});
+		}
+	})();
 </script>
