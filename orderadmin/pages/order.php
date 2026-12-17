@@ -60,9 +60,9 @@ if(isset($post->assign) && nn($post->delivery_staff)){
       'Delivery Assigned'
     );
     orderadminNotifyUsersForTemplate(
-      'customer_pending_order',
-      'A customer order is pending delivery processing.',
-      'Customer Order Pending'
+      'assigned_order',
+      "Customer order items have been assigned to {$deliveryStaff} for delivery.",
+      'Order Assigned'
     );
     redir("?page=order&uid=" . uid() . "&assigned=1");
   } else {

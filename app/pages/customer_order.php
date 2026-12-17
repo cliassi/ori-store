@@ -145,6 +145,11 @@ if (isset($post->bulk_action)) {
       $orderBean->invoice_id = $lastInvoiceId;
       R::store($orderBean);
       $notifyCustomerOrderApproval($orderBean->customer_id, $selectedOrderId);
+      sendPushToUsersForTemplate(
+        'customer_pending_order',
+        "Customer order #{$selectedOrderId} is pending delivery processing.",
+        'Customer Order Pending'
+      );
       $processedOrders++;
     }
   }
@@ -204,6 +209,11 @@ if(isset($post->approve_id)){
       $orderBean->invoice_id = $lastInvoiceId;
       R::store($orderBean);
       $notifyCustomerOrderApproval($orderBean->customer_id, $approve_id);
+      sendPushToUsersForTemplate(
+        'customer_pending_order',
+        "Customer order #{$approve_id} is pending delivery processing.",
+        'Customer Order Pending'
+      );
     }
   }
 
@@ -239,6 +249,11 @@ if (isset($get) && isset($get->approve_form)) {
       $order->invoice_id = $lastInvoiceId;
       R::store($order);
       $notifyCustomerOrderApproval($order->customer_id, $id);
+      sendPushToUsersForTemplate(
+        'customer_pending_order',
+        "Customer order #{$id} is pending delivery processing.",
+        'Customer Order Pending'
+      );
     }
   }
 

@@ -57,6 +57,11 @@ if(isset($post->delivery_staff) && isset($post->assign)){
         "Your order has been assigned to {$deliveryStaff} for delivery.",
         'Delivery Assigned'
       );
+      orderadminNotifyUsersForTemplate(
+        'assigned_order',
+        "Customer order items have been assigned to {$deliveryStaff} for delivery.",
+        'Order Assigned'
+      );
     }
     // redir("?assigned=1");
   } else {
