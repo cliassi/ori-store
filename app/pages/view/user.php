@@ -233,7 +233,37 @@ while ($user = mysqli_fetch_object($users)) {
 	print "</td>";
 	print "<td>$user->u_pin</td>";
 	print "<td>$user->pass</td>";
-	print "<td class='text-center'><a href='?notify=" . ($user->order_notification ? '0' : '1') . "&uid=$user->id'>" . ($user->order_notification ? 'Yes' : 'No') . "</a></td>";
+	$userId = (int) $user->id;
+	$notificationTooltipId = 'notification-details-' . $userId;
+	$userRoles = array_map('trim', explode(',', (string) $user->roles));
+	$notificationOptions = array();
+	if (in_array('Delivery Staff', $userRoles, true)) {
+		$notificationOptions[] = array('Assigned Order', 'Delivery Staff');
+	}
+	if (in_array('Store Staff', $userRoles, true)) {
+		$notificationOptions[] = array('Customer Pending Order', 'Store Staff');
+		$notificationOptions[] = array('Collected Order', 'Store Staff');
+		$notificationOptions[] = array('Completed Delivery Order', 'Store Staff');
+	}
+	$notificationEnabled = (int) $user->order_notification === 1;
+	$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
+	$nextNotificationState = $notificationEnabled ? '0' : '1';
+	print "<td class='text-center notification-cell'>";
+	print "<a href='#$notificationTooltipId' aria-controls='$notificationTooltipId'>$notificationLabel</a>";
+	print "<div id='$notificationTooltipId' class='notification-tooltip' role='dialog' aria-label='Notification types for $notificationLabel'>";
+	print "<a class='notification-tooltip-close' href='#' aria-label='Close notification details'>&times;</a>";
+	print "<strong>Notification types</strong>";
+	print "<p>Master setting: " . ($notificationEnabled ? 'Enabled' : 'Disabled') . " for the listed types.</p>";
+	if ($notificationOptions) {
+		foreach ($notificationOptions as $notificationOption) {
+			$checked = $notificationEnabled ? ' checked' : '';
+			print "<label class='notification-option'><input type='checkbox' disabled$checked><span>" . htmlspecialchars($notificationOption[0], ENT_QUOTES, 'UTF-8') . "</span><small>" . htmlspecialchars($notificationOption[1], ENT_QUOTES, 'UTF-8') . "</small></label>";
+		}
+	} else {
+		print "<p>No notification types are configured for this role.</p>";
+	}
+	print "<a class='notification-toggle' href='?notify=$nextNotificationState&amp;uid=$userId#$notificationTooltipId'>" . ($notificationEnabled ? 'Turn off notifications' : 'Turn on notifications') . "</a>";
+	print "</div></td>";
 
 	// print "<td>$avatar</td>";
 	print "<td>$user->roles</td>";
@@ -290,6 +320,75 @@ if ($mobileLogoutMessage !== '') {
 <style>
 	.w30 {
 		width: 30px;
+	}
+	.notification-cell {
+		position: relative;
+	}
+	.notification-tooltip {
+		display: none;
+		position: absolute;
+		z-index: 1050;
+		top: calc(100% + 8px);
+		left: 50%;
+		width: min(290px, calc(100vw - 32px));
+		padding: 14px;
+		transform: translateX(-50%);
+		border: 1px solid #d8dee8;
+		border-radius: 8px;
+		background: #fff;
+		box-shadow: 0 8px 24px rgba(20, 32, 48, .2);
+		color: #243041;
+		text-align: left;
+		white-space: normal;
+	}
+	.notification-tooltip:target {
+		display: block;
+	}
+	.notification-tooltip > p {
+		margin: 6px 0 10px;
+		color: #64748b;
+		font-size: 12px;
+	}
+	.notification-tooltip-close {
+		position: absolute;
+		top: 6px;
+		right: 9px;
+		color: #64748b;
+		font-size: 20px;
+		line-height: 1;
+		text-decoration: none;
+	}
+	.notification-option {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 0;
+		border-top: 1px solid #eef1f5;
+		font-size: 13px;
+	}
+	.notification-option input {
+		margin: 0;
+		accent-color: #2563eb;
+	}
+	.notification-option small {
+		margin-left: auto;
+		color: #64748b;
+		font-size: 11px;
+		white-space: nowrap;
+	}
+	.notification-toggle {
+		display: inline-block;
+		margin-top: 10px;
+		padding: 6px 10px;
+		border-radius: 5px;
+		background: #2563eb;
+		color: #fff;
+		font-size: 12px;
+		text-decoration: none;
+	}
+	.notification-toggle:hover {
+		background: #1d4ed8;
+		color: #fff;
 	}
 </style>
 <script type="text/javascript">
