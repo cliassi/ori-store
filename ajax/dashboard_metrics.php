@@ -86,7 +86,7 @@ $due = mysqli_fetch_object(select("SELECT (SELECT SUM(quantity*price) FROM `invo
 require_once(__DIR__ . '/../app/pages/reports/customer_due_functions.php');
 $customer_due = getCustomerDueTotal($branch_id, $filter);
 
-// Build profit to match reports/order.php logic exactly
+// Fall back to the current variance cost for legacy invoice items without a saved cost.
 $profitWhere = "(c.branch_id=$branch_id OR c.branch_id IS NULL)";
 if ($mon) {
   $profitWhere .= " AND (i.invoice_date BETWEEN '$date' AND '$last')";
