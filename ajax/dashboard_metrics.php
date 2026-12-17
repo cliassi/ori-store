@@ -91,9 +91,10 @@ $profitWhere = "(c.branch_id=$branch_id OR c.branch_id IS NULL)";
 if ($mon) {
   $profitWhere .= " AND (i.invoice_date BETWEEN '$date' AND '$last')";
 }
-$profitSql = "SELECT IFNULL(SUM(ii.quantity*(CAST(ii.price AS DECIMAL(15,4)) - CAST(ii.cost AS DECIMAL(15,4)))),0) amount 
+$profitSql = "SELECT IFNULL(SUM(ii.quantity*(CAST(ii.price AS DECIMAL(15,4)) - CAST(COALESCE(ii.cost,pv.cost) AS DECIMAL(15,4)))),0) amount
   FROM invoice i
   INNER JOIN invoice_item ii ON i.id=ii.invoice_id
+  LEFT JOIN product_variance pv ON pv.id=ii.product_variance_id
   INNER JOIN customer c ON c.id=i.customer_id
   WHERE $profitWhere";
 if (isset($_GET['debug']) && $_GET['debug'] == '1') {
@@ -126,9 +127,10 @@ if ($storeAccount) {
   $store_credit = (float) $store_credit_row->amt;
 
   // Same schema as $profitSql above: branch comes via customer, not invoice.branch_id
-  $store_profit_row = mysqli_fetch_object(select("SELECT IFNULL(SUM(ii.quantity * (CAST(ii.price AS DECIMAL(15,4)) - CAST(ii.cost AS DECIMAL(15,4)))),0) amt 
+  $store_profit_row = mysqli_fetch_object(select("SELECT IFNULL(SUM(ii.quantity * (CAST(ii.price AS DECIMAL(15,4)) - CAST(COALESCE(ii.cost,pv.cost) AS DECIMAL(15,4)))),0) amt
     FROM invoice i 
     INNER JOIN invoice_item ii ON i.id = ii.invoice_id 
+    LEFT JOIN product_variance pv ON pv.id = ii.product_variance_id
     INNER JOIN customer c ON c.id = i.customer_id
     WHERE (c.branch_id=$branch_id OR c.branch_id IS NULL) AND i.invoice_date BETWEEN '$store_month_start' AND '$store_month_end'")) ?: (object) ['amt' => 0];
   $store_profit = (float) $store_profit_row->amt;
