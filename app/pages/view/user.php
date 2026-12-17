@@ -221,10 +221,10 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 						$saveSetting = $c->prepare(
 							'INSERT INTO user_notification_setting (user_id, role_id, template_id, is_enabled)
 							 VALUES (?, ?, ?, ?)
-							 ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled), updated_at = CURRENT_TIMESTAMP'
+							 ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled)'
 						);
 						if (!$saveSetting) {
-							throw new RuntimeException('Could not prepare notification setting save.');
+							throw new RuntimeException('Could not prepare notification setting save: ' . $c->error);
 						}
 
 						foreach ($eligibleTemplatesByRole as $roleId => $roleGroup) {
@@ -242,7 +242,7 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 									$isEnabled
 								);
 								if (!$saveSetting->execute()) {
-									throw new RuntimeException('Could not save a notification template selection.');
+									throw new RuntimeException('Could not save a notification template selection: ' . $saveSetting->error);
 								}
 								$savedTemplateStates[$roleId][$templateId] = $isEnabled === 1;
 							}
@@ -255,15 +255,15 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 						: ($hasSelectedTemplate ? 1 : 0);
 					$saveMaster = $c->prepare('UPDATE sys_user SET order_notification = ? WHERE id = ?');
 					if (!$saveMaster) {
-						throw new RuntimeException('Could not prepare the master notification setting update.');
+						throw new RuntimeException('Could not prepare the master notification setting update: ' . $c->error);
 					}
 					$saveMaster->bind_param('ii', $masterEnabled, $notificationSettingsTargetUserId);
 					if (!$saveMaster->execute()) {
-						throw new RuntimeException('Could not update the master notification setting.');
+						throw new RuntimeException('Could not update the master notification setting: ' . $saveMaster->error);
 					}
 					$saveMaster->close();
 					if (!$c->commit()) {
-						throw new RuntimeException('Could not commit notification settings.');
+						throw new RuntimeException('Could not commit notification settings: ' . $c->error);
 					}
 					foreach ($savedTemplateStates as $roleId => $templateStates) {
 						foreach ($templateStates as $templateId => $isEnabled) {
@@ -285,7 +285,7 @@ if ((int) uid() === 1 && isset($_POST['notification_settings_user'])) {
 						$c->rollback();
 					}
 					error_log('Could not save user notification settings: ' . $error->getMessage());
-					$notificationSettingsMessage = 'Could not save notification settings.';
+					$notificationSettingsMessage = 'Could not save notification settings. Check the server error log.';
 				}
 			}
 		}
