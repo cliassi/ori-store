@@ -14,14 +14,27 @@ $notificationTemplates = array();
 $notificationSettings = array();
 $notificationRolesByUser = array();
 $notificationRoleNamesById = array();
-$notificationTemplateMatchesRole = function ($template, $role) {
+$notificationRoleKey = function ($value) {
+	$normalized = strtolower(preg_replace('/[^A-Za-z0-9]+/', '', trim((string) $value)));
+	if (in_array($normalized, array('storestaff', 'storeoperationmanager', 'storeoperationsmanager'), true)) {
+		return 'store';
+	}
+	if (in_array($normalized, array('deliverystaff', 'delivery'), true)) {
+		return 'delivery';
+	}
+	return $normalized;
+};
+$notificationTemplateMatchesRole = function ($template, $role) use ($notificationRoleKey) {
 	$templateRoles = array_map('trim', explode(',', (string) $template['role']));
 	foreach ($templateRoles as $templateRole) {
 		if ($templateRole !== '' && ctype_digit($templateRole)) {
 			if ((int) $templateRole === (int) $role['role_id']) {
 				return true;
 			}
-		} elseif ($templateRole !== '' && strcasecmp($templateRole, (string) $role['role_name']) === 0) {
+		} elseif (
+			$templateRole !== ''
+			&& $notificationRoleKey($templateRole) === $notificationRoleKey($role['role_name'])
+		) {
 			return true;
 		}
 	}
@@ -532,6 +545,19 @@ while ($user = mysqli_fetch_object($users)) {
 	$notificationModalId = 'notification-modal-' . $userId;
 	$notificationGroups = array();
 	$notificationEnabled = false;
+	$assignedRoleNames = array();
+	$availableTemplateRoles = array();
+	foreach (isset($notificationRolesByUser[$userId]) ? $notificationRolesByUser[$userId] : array() as $role) {
+		$assignedRoleNames[] = $role['role_name'];
+	}
+	foreach ($notificationTemplates as $template) {
+		$templateRole = trim((string) $template['role']);
+		if ($templateRole !== '') {
+			$availableTemplateRoles[] = $templateRole;
+		}
+	}
+	$assignedRoleNames = array_values(array_unique($assignedRoleNames));
+	$availableTemplateRoles = array_values(array_unique($availableTemplateRoles));
 	if ($notificationSchemaReady && isset($notificationRolesByUser[$userId])) {
 		foreach ($notificationRolesByUser[$userId] as $role) {
 			$roleTemplates = array();
@@ -576,8 +602,12 @@ while ($user = mysqli_fetch_object($users)) {
 
 		if (!$notificationSchemaReady) {
 			print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
+		} elseif (!$notificationTemplates) {
+			print "<p class='notification-empty'>No rows were found in notification_template.</p>";
 		} elseif (!$notificationGroups) {
-			print "<p class='notification-empty'>No notification templates are configured for this user's roles. Check the template rows and role values.</p>";
+			$assignedRolesText = $assignedRoleNames ? implode(', ', $assignedRoleNames) : 'none';
+			$templateRolesText = $availableTemplateRoles ? implode(', ', $availableTemplateRoles) : '(blank)';
+			print "<p class='notification-empty'>No template role matches this user's roles. User roles: " . htmlspecialchars($assignedRolesText, ENT_QUOTES, 'UTF-8') . ". Template roles: " . htmlspecialchars($templateRolesText, ENT_QUOTES, 'UTF-8') . ".</p>";
 		} else {
 			print "<form method='post' class='notification-settings-form'>";
 			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
