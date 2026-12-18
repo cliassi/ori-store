@@ -55,6 +55,17 @@ $action = isset($get->action) && is_string($get->action) ? trim($get->action) : 
 
 function apibdRespond($statusCode, array $response)
 {
+    if (isset($GLOBALS['action']) && $GLOBALS['action'] === 'push-login') {
+        orderadminAuthLogPushRegistration(
+            'bd',
+            $statusCode,
+            $response,
+            isset($GLOBALS['input']) ? $GLOBALS['input'] : null,
+            isset($GLOBALS['post']) ? $GLOBALS['post'] : null,
+            isset($GLOBALS['database']) ? $GLOBALS['database'] : null
+        );
+    }
+
     http_response_code((int) $statusCode);
     $json = json_encode(
         $response,

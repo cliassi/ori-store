@@ -245,6 +245,14 @@ if (in_array($action, $actions)) {
     case 'push-login': {
       list($statusCode, $response) = orderadminAuthRegisterPush($c, $input, $post);
       http_response_code($statusCode);
+      orderadminAuthLogPushRegistration(
+        'my',
+        $statusCode,
+        $response,
+        $input,
+        $post,
+        defined('DB_NAME') ? DB_NAME : null
+      );
     }
       break;
 

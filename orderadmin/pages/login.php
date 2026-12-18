@@ -290,6 +290,67 @@ function orderadminAuthLogin($connection, $input, $post)
     ));
 }
 
+function orderadminAuthLogPushRegistration($source, $statusCode, array $response, $input, $post, $databaseAlias = null)
+{
+    $source = $source === 'bd' ? 'bd' : 'my';
+    $type = orderadminAuthRequestValue($input, $post, 'type');
+    if ($type === null) {
+        $type = orderadminAuthRequestValue($input, $post, 'user_type');
+    }
+    $userId = orderadminAuthRequestValue($input, $post, 'id');
+    if ($userId === null) {
+        $userId = orderadminAuthRequestValue($input, $post, 'user_id');
+    }
+    $uuid = orderadminAuthRequestValue($input, $post, 'uuid');
+    if ($uuid === null) {
+        $uuid = orderadminAuthRequestValue($input, $post, 'push_uuid');
+    }
+    $error = isset($response['error']) ? $response['error'] : null;
+    if ($error === null && isset($response['message'])) {
+        $error = $response['message'];
+    }
+    if (is_scalar($error)) {
+        $error = substr((string) $error, 0, 160);
+    } else {
+        $error = null;
+    }
+    $success = (int) $statusCode >= 200
+        && (int) $statusCode < 300
+        && (!array_key_exists('ok', $response) || $response['ok'] === true);
+
+    $entry = array(
+        'time' => date('Y-m-d H:i:s'),
+        'event' => 'push_client_registration',
+        'source' => $source,
+        'database_alias' => is_scalar($databaseAlias) ? (string) $databaseAlias : null,
+        'type' => is_scalar($type) ? substr(trim((string) $type), 0, 16) : null,
+        'user_id' => is_scalar($userId) ? substr((string) $userId, 0, 32) : null,
+        'uuid_present' => is_string($uuid) && trim($uuid) !== '',
+        'method' => isset($_SERVER['REQUEST_METHOD']) ? (string) $_SERVER['REQUEST_METHOD'] : '',
+        'http_status' => (int) $statusCode,
+        'result' => $success ? 'registered' : 'failed',
+        'error' => $success ? null : $error,
+    );
+    $line = json_encode(
+        $entry,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+    );
+    if (!is_string($line)) {
+        error_log('Push client registration log encoding failed for source ' . $source);
+        return;
+    }
+
+    $logFile = dirname(__DIR__) . DIRECTORY_SEPARATOR . $source . '_push_client.log';
+    $previousUmask = umask(0077);
+    $written = @file_put_contents($logFile, $line . PHP_EOL, FILE_APPEND | LOCK_EX);
+    umask($previousUmask);
+    if ($written === false) {
+        error_log('Push client registration log could not be written for source ' . $source);
+    } else {
+        @chmod($logFile, 0600);
+    }
+}
+
 function orderadminAuthRegisterPush($connection, $input, $post)
 {
     if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
