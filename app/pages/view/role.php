@@ -442,6 +442,7 @@ $roles = $c->query(
 	}
 	.role-sort-row.is-dragging {
 		opacity: .45;
+		pointer-events: none;
 	}
 	.role-sort-row.is-drop-target td {
 		border-top: 2px solid var(--role-accent);
@@ -614,7 +615,7 @@ $roles = $c->query(
 						$roleScope = (string) $role->r_scope;
 						$sortOrder = (int) $role->sortorder;
 						?>
-						<tr class="role-sort-row" data-role-row data-role-id="<?php echo $roleId; ?>" draggable="true">
+						<tr class="role-sort-row" data-role-row data-role-id="<?php echo $roleId; ?>">
 							<td><button type="button" class="role-sort-handle" data-role-drag-handle aria-label="Drag to reorder role" title="Drag to reorder"><i class="fas fa-grip-vertical" aria-hidden="true"></i></button><span data-role-number><?php echo $i++; ?></span></td>
 							<td><?php echo htmlspecialchars($roleName, ENT_QUOTES, 'UTF-8'); ?></td>
 							<td data-role-sortorder><?php echo $sortOrder; ?></td>
@@ -806,6 +807,10 @@ $roles = $c->query(
 	var roleOrderNotice = document.getElementById('role-order-notice');
 	var draggedRoleRow = null;
 	var originalRoleRows = [];
+	var dragPointerId = null;
+	var dragStartY = 0;
+	var dragMoved = false;
+	var savingRoleOrder = false;
 
 	function getRoleRows() {
 		return Array.prototype.slice.call(roleBody.querySelectorAll('[data-role-row]'));
@@ -823,101 +828,114 @@ $roles = $c->query(
 		});
 	}
 
+	function persistRoleOrder(previousRows) {
+		var reorderedRows = getRoleRows();
+		if (!reorderedRows.some(function (row, index) { return row !== previousRows[index]; })) {
+			return;
+		}
+		var formData = new FormData();
+		formData.append('role_action', 'sort');
+		formData.append('role_csrf', <?php echo json_encode($roleCsrf); ?>);
+		reorderedRows.forEach(function (row) {
+			formData.append('role_order[]', row.dataset.roleId);
+		});
+		savingRoleOrder = true;
+
+		fetch(window.location.href, {
+			method: 'POST',
+			body: formData,
+			credentials: 'same-origin',
+			headers: { 'Accept': 'application/json' }
+		}).then(function (response) {
+			return response.json().then(function (result) {
+				if (!response.ok || !result.success) {
+					throw new Error(result.message || 'Could not save role order.');
+				}
+				return result;
+			});
+		}).then(function (result) {
+			getRoleRows().forEach(function (row, index) {
+				row.querySelector('[data-role-number]').textContent = String(index + 1);
+				row.querySelector('[data-role-sortorder]').textContent = String(index);
+			});
+			setRoleOrderNotice(result.message, true);
+			savingRoleOrder = false;
+		}).catch(function (error) {
+			restoreRoleRows(previousRows);
+			setRoleOrderNotice(error.message || 'Could not save role order.', false);
+			savingRoleOrder = false;
+		});
+	}
+
 	if (roleBody) {
-		roleBody.addEventListener('dragstart', function (event) {
+		roleBody.addEventListener('pointerdown', function (event) {
 			var handle = event.target.closest('[data-role-drag-handle]');
 			var row = event.target.closest('[data-role-row]');
-			if (!handle || !row) {
-				event.preventDefault();
-				return;
-			}
-			draggedRoleRow = row;
-			originalRoleRows = getRoleRows();
-			row.classList.add('is-dragging');
-			if (event.dataTransfer) {
-				event.dataTransfer.effectAllowed = 'move';
-				event.dataTransfer.setData('text/plain', row.dataset.roleId);
-			}
-		});
-
-		roleBody.addEventListener('dragover', function (event) {
-			if (!draggedRoleRow) {
-				return;
-			}
-			var targetRow = event.target.closest('[data-role-row]');
-			if (!targetRow || targetRow === draggedRoleRow) {
+			if (!handle || !row || savingRoleOrder || event.button !== 0) {
 				return;
 			}
 			event.preventDefault();
+			draggedRoleRow = row;
+			originalRoleRows = getRoleRows();
+			dragPointerId = event.pointerId;
+			dragStartY = event.clientY;
+			dragMoved = false;
+			row.classList.add('is-dragging');
+			if (typeof handle.setPointerCapture === 'function') {
+				handle.setPointerCapture(event.pointerId);
+			}
+		});
+
+		document.addEventListener('pointermove', function (event) {
+			if (!draggedRoleRow || event.pointerId !== dragPointerId) {
+				return;
+			}
+			if (!dragMoved && Math.abs(event.clientY - dragStartY) < 5) {
+				return;
+			}
+			dragMoved = true;
+			event.preventDefault();
+			var target = document.elementFromPoint(event.clientX, event.clientY);
+			var targetRow = target ? target.closest('[data-role-row]') : null;
+			if (!targetRow || targetRow === draggedRoleRow) {
+				return;
+			}
 			var targetBounds = targetRow.getBoundingClientRect();
 			var insertBefore = event.clientY < targetBounds.top + targetBounds.height / 2;
 			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
 				row.classList.remove('is-drop-target');
 			});
 			targetRow.classList.add('is-drop-target');
-			if (insertBefore) {
-				roleBody.insertBefore(draggedRoleRow, targetRow);
-			} else {
-				roleBody.insertBefore(draggedRoleRow, targetRow.nextSibling);
-			}
-		});
+			roleBody.insertBefore(draggedRoleRow, insertBefore ? targetRow : targetRow.nextSibling);
+		}, { passive: false });
 
-		roleBody.addEventListener('drop', function (event) {
-			if (!draggedRoleRow) {
+		function finishRoleDrag(event, canceled) {
+			if (!draggedRoleRow || event.pointerId !== dragPointerId) {
 				return;
 			}
-			event.preventDefault();
-			draggedRoleRow.classList.remove('is-dragging');
-			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
-				row.classList.remove('is-drop-target');
-			});
+			var row = draggedRoleRow;
 			var previousRows = originalRoleRows.slice();
-			var reorderedRows = getRoleRows();
-			if (!reorderedRows.some(function (row, index) { return row !== previousRows[index]; })) {
-				draggedRoleRow = null;
-				return;
-			}
-			var formData = new FormData();
-			formData.append('role_action', 'sort');
-			formData.append('role_csrf', <?php echo json_encode($roleCsrf); ?>);
-			reorderedRows.forEach(function (row) {
-				formData.append('role_order[]', row.dataset.roleId);
+			var shouldPersist = dragMoved && !canceled;
+			row.classList.remove('is-dragging');
+			roleBody.querySelectorAll('.is-drop-target').forEach(function (targetRow) {
+				targetRow.classList.remove('is-drop-target');
 			});
 			draggedRoleRow = null;
+			dragPointerId = null;
+			dragMoved = false;
 
-			fetch(window.location.href, {
-				method: 'POST',
-				body: formData,
-				credentials: 'same-origin',
-				headers: { 'Accept': 'application/json' }
-			}).then(function (response) {
-				return response.json().then(function (result) {
-					if (!response.ok || !result.success) {
-						throw new Error(result.message || 'Could not save role order.');
-					}
-					return result;
-				});
-			}).then(function (result) {
-				getRoleRows().forEach(function (row, index) {
-					row.querySelector('[data-role-number]').textContent = String(index + 1);
-					row.querySelector('[data-role-sortorder]').textContent = String(index);
-				});
-				setRoleOrderNotice(result.message, true);
-			}).catch(function (error) {
+			if (canceled) {
 				restoreRoleRows(previousRows);
-				setRoleOrderNotice(error.message || 'Could not save role order.', false);
-			});
-		});
-
-		roleBody.addEventListener('dragend', function () {
-			if (draggedRoleRow) {
-				draggedRoleRow.classList.remove('is-dragging');
-				restoreRoleRows(originalRoleRows);
+			} else if (shouldPersist) {
+				persistRoleOrder(previousRows);
 			}
-			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
-				row.classList.remove('is-drop-target');
-			});
-			draggedRoleRow = null;
+		}
+
+		document.addEventListener('pointerup', function (event) {
+			finishRoleDrag(event, false);
+		});
+		document.addEventListener('pointercancel', function (event) {
+			finishRoleDrag(event, true);
 		});
 	}
 
