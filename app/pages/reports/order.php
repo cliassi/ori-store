@@ -246,7 +246,7 @@ if(isset($post->save_delivery)){
       INNER JOIN product p ON p.id=pv.product_id
       INNER JOIN product_category pc ON p.product_category_id=pc.id 
       LEFT JOIN city ON c.city=city.name 
-      WHERE ".($prod ? "p.id = $prod AND " : "")." ".($pv ? "pv.id = $pv AND " : "")." (c.branch_id=$branch_id OR c.branch_id IS NULL) AND (i.invoice_date BETWEEN '$d' AND '$t') ".($sm ? "AND ii.delivery_staff='$sm'":"")." GROUP BY i.id) a ORDER BY id";
+      WHERE ".($prod ? "p.id = $prod AND " : "")." ".($pv ? "pv.id = $pv AND " : "")." (i.invoice_date BETWEEN '$d' AND '$t') ".($sm ? "AND ii.delivery_staff='$sm'":"")." GROUP BY i.id) a ORDER BY id";
     if ((isset($_GET['debug']) && $_GET['debug'] == '1') || (isset($get->debug) && $get->debug == '1')) {
       echo "<pre>Order Report SQL:\n" . htmlspecialchars($query) . "</pre>";
     }
