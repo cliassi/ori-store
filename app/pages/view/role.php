@@ -19,6 +19,14 @@ if (!isset($_SESSION[$roleCsrfKey])) {
 	}
 }
 $roleCsrf = (string) $_SESSION[$roleCsrfKey];
+$nextSortOrder = 0;
+$nextSortOrderResult = $c->query('SELECT COALESCE(MAX(sortorder), -1) + 1 AS next_sortorder FROM sys_role WHERE id > 1');
+if ($nextSortOrderResult) {
+	$nextSortOrderRow = $nextSortOrderResult->fetch_assoc();
+	if ($nextSortOrderRow) {
+		$nextSortOrder = (int) $nextSortOrderRow['next_sortorder'];
+	}
+}
 $roleFormMessage = '';
 $roleFormOpen = false;
 $roleFormValues = array(
@@ -26,6 +34,7 @@ $roleFormValues = array(
 	'name' => '',
 	'code' => '',
 	'scope' => 'Local',
+	'sortorder' => $nextSortOrder,
 	'active' => true
 );
 
@@ -46,12 +55,16 @@ if ($roleAction === 'save') {
 	$roleName = isset($post->r_name) && is_scalar($post->r_name) ? trim((string) $post->r_name) : '';
 	$roleCode = isset($post->code) && is_scalar($post->code) ? trim((string) $post->code) : '';
 	$roleScope = isset($post->r_scope) && is_scalar($post->r_scope) ? (string) $post->r_scope : '';
+	$rawSortOrder = isset($post->sortorder) && is_scalar($post->sortorder) ? trim((string) $post->sortorder) : '';
+	$validatedSortOrder = filter_var($rawSortOrder, FILTER_VALIDATE_INT, array('options' => array('min_range' => 0)));
+	$roleSortOrder = $validatedSortOrder === false ? 0 : (int) $validatedSortOrder;
 	$roleActive = isset($post->r_active) && is_scalar($post->r_active) && (string) $post->r_active === '1';
 	$roleFormValues = array(
 		'id' => $roleId,
 		'name' => $roleName,
 		'code' => $roleCode,
 		'scope' => $roleScope,
+		'sortorder' => $rawSortOrder,
 		'active' => $roleActive
 	);
 
@@ -59,6 +72,8 @@ if ($roleAction === 'save') {
 		$roleFormMessage = 'This request expired. Refresh the page and try again.';
 	} elseif ($validatedRoleId === false || ($roleId > 0 && $roleId < 2)) {
 		$roleFormMessage = 'Invalid role selected.';
+	} elseif ($validatedSortOrder === false) {
+		$roleFormMessage = 'Sort order must be a non-negative whole number.';
 	} elseif ($roleName === '') {
 		$roleFormMessage = 'Enter a role name.';
 	} elseif ((function_exists('mb_strlen') ? mb_strlen($roleName, 'UTF-8') : strlen($roleName)) > 32) {
@@ -103,14 +118,14 @@ if ($roleAction === 'save') {
 
 				$saveRole = $c->prepare(
 					"UPDATE sys_role
-					 SET r_name = ?, code = NULLIF(?, ''), r_active = ?, r_scope = ?
+					 SET r_name = ?, sortorder = ?, code = NULLIF(?, ''), r_active = ?, r_scope = ?
 					 WHERE id = ? AND id > 1"
 				);
 				if (!$saveRole) {
 					throw new RuntimeException('Could not prepare role update: ' . $c->error);
 				}
 				$activeValue = $roleActive ? 1 : 0;
-				$saveRole->bind_param('ssisi', $roleName, $roleCode, $activeValue, $roleScope, $roleId);
+				$saveRole->bind_param('sisisi', $roleName, $roleSortOrder, $roleCode, $activeValue, $roleScope, $roleId);
 				if (!$saveRole->execute()) {
 					throw new RuntimeException('Could not update the role: ' . $saveRole->error);
 				}
@@ -118,8 +133,8 @@ if ($roleAction === 'save') {
 				$successMessage = 'Role updated.';
 			} else {
 				$saveRole = $c->prepare(
-					"INSERT INTO sys_role (r_name, code, r_active, r_date_created, r_owner, r_scope, r_created_by)
-					 VALUES (?, NULLIF(?, ''), ?, ?, 0, ?, ?)"
+					"INSERT INTO sys_role (r_name, sortorder, code, r_active, r_date_created, r_owner, r_scope, r_created_by)
+					 VALUES (?, ?, NULLIF(?, ''), ?, ?, 0, ?, ?)"
 				);
 				if (!$saveRole) {
 					throw new RuntimeException('Could not prepare role creation: ' . $c->error);
@@ -127,7 +142,7 @@ if ($roleAction === 'save') {
 				$activeValue = $roleActive ? 1 : 0;
 				$createdBy = (int) uid();
 				$createdDate = today();
-				$saveRole->bind_param('ssissi', $roleName, $roleCode, $activeValue, $createdDate, $roleScope, $createdBy);
+				$saveRole->bind_param('sisissi', $roleName, $roleSortOrder, $roleCode, $activeValue, $createdDate, $roleScope, $createdBy);
 				if (!$saveRole->execute()) {
 					throw new RuntimeException('Could not create the role: ' . $saveRole->error);
 				}
@@ -144,6 +159,85 @@ if ($roleAction === 'save') {
 			error_log('Could not save role: ' . $error->getMessage());
 			$roleFormMessage = 'Could not save role: ' . $error->getMessage();
 		}
+	}
+} elseif ($roleAction === 'sort') {
+	header('Content-Type: application/json; charset=utf-8');
+	$respondToSort = function ($statusCode, $success, $message) {
+		if (ob_get_level() > 0) {
+			ob_end_clean();
+		}
+		http_response_code($statusCode);
+		echo json_encode(array('success' => $success, 'message' => $message));
+		exit;
+	};
+	if ($roleCsrf === '' || !hash_equals($roleCsrf, $postedCsrf)) {
+		$respondToSort(403, false, 'This request expired. Refresh the page and try again.');
+	}
+
+	$rawRoleOrder = isset($post->role_order) && is_array($post->role_order) ? $post->role_order : array();
+	$orderedRoleIds = array();
+	foreach ($rawRoleOrder as $rawRoleId) {
+		$roleId = is_scalar($rawRoleId)
+			? filter_var($rawRoleId, FILTER_VALIDATE_INT, array('options' => array('min_range' => 2)))
+			: false;
+		if ($roleId === false || isset($orderedRoleIds[(int) $roleId])) {
+			$respondToSort(400, false, 'Invalid role order. Refresh the page and try again.');
+		}
+		$orderedRoleIds[(int) $roleId] = (int) $roleId;
+	}
+	$orderedRoleIds = array_values($orderedRoleIds);
+	if (!$orderedRoleIds) {
+		$respondToSort(400, false, 'No roles were submitted for sorting.');
+	}
+
+	$transactionStarted = false;
+	try {
+		$transactionStarted = $c->begin_transaction();
+		if (!$transactionStarted) {
+			throw new RuntimeException('Could not start the sort transaction.');
+		}
+		$currentRoles = $c->query('SELECT id FROM sys_role WHERE id > 1 ORDER BY id FOR UPDATE');
+		if (!$currentRoles) {
+			throw new RuntimeException('Could not load the current roles: ' . $c->error);
+		}
+		$currentRoleIds = array();
+		while ($currentRole = $currentRoles->fetch_assoc()) {
+			$currentRoleIds[] = (int) $currentRole['id'];
+		}
+		$postedRoleIds = $orderedRoleIds;
+		sort($currentRoleIds, SORT_NUMERIC);
+		sort($postedRoleIds, SORT_NUMERIC);
+		if ($currentRoleIds !== $postedRoleIds) {
+			throw new InvalidArgumentException('The role list changed. Refresh the page and try again.');
+		}
+
+		$updateSortOrder = $c->prepare('UPDATE sys_role SET sortorder = ? WHERE id = ? AND id > 1');
+		if (!$updateSortOrder) {
+			throw new RuntimeException('Could not prepare sort order update: ' . $c->error);
+		}
+		foreach ($orderedRoleIds as $sortOrder => $roleId) {
+			$updateSortOrder->bind_param('ii', $sortOrder, $roleId);
+			if (!$updateSortOrder->execute()) {
+				throw new RuntimeException('Could not save role order: ' . $updateSortOrder->error);
+			}
+		}
+		$updateSortOrder->close();
+		if (!$c->commit()) {
+			throw new RuntimeException('Could not commit role order: ' . $c->error);
+		}
+		$transactionStarted = false;
+		$respondToSort(200, true, 'Role order saved.');
+	} catch (InvalidArgumentException $error) {
+		if ($transactionStarted) {
+			$c->rollback();
+		}
+		$respondToSort(409, false, $error->getMessage());
+	} catch (Throwable $error) {
+		if ($transactionStarted) {
+			$c->rollback();
+		}
+		error_log('Could not save role order: ' . $error->getMessage());
+		$respondToSort(500, false, 'Could not save role order.');
 	}
 } elseif ($roleAction === 'delete') {
 	$rawRoleId = isset($post->role_id) && is_scalar($post->role_id) ? $post->role_id : '';
@@ -248,7 +342,7 @@ $roles = $c->query(
 		(SELECT COUNT(*) FROM sys_user_role ur WHERE ur.ur_role_id = r.id) AS assigned_user_count
 	 FROM sys_role r
 	 WHERE r.id > 1
-	 ORDER BY r.r_name, r.id"
+	 ORDER BY r.sortorder, r.r_name, r.id"
 );
 ?>
 <style>
@@ -332,6 +426,25 @@ $roles = $c->query(
 		font-size: 12px;
 		text-transform: uppercase;
 		letter-spacing: .04em;
+	}
+	.role-sort-handle {
+		margin-right: 7px;
+		padding: 3px 6px;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--role-muted);
+		cursor: grab;
+		touch-action: none;
+	}
+	.role-sort-handle:active {
+		cursor: grabbing;
+	}
+	.role-sort-row.is-dragging {
+		opacity: .45;
+	}
+	.role-sort-row.is-drop-target td {
+		border-top: 2px solid var(--role-accent);
 	}
 	.role-actions {
 		display: flex;
@@ -475,19 +588,21 @@ $roles = $c->query(
 			<?php echo htmlspecialchars($roleNotice, ENT_QUOTES, 'UTF-8'); ?>
 		</div>
 	<?php endif; ?>
+	<div class="role-notice" id="role-order-notice" role="status" aria-live="polite" hidden></div>
 
 	<div class="role-management-scroll">
-		<table class="role-management-table">
+		<table class="role-management-table" id="role-management-table">
 			<thead>
 				<tr>
 					<th>No.</th>
 					<th>Role Name</th>
+					<th>Sort Order</th>
 					<th>Date Added</th>
 					<th>Status</th>
 					<th>Actions</th>
 				</tr>
 			</thead>
-			<tbody>
+			<tbody id="role-management-body">
 				<?php
 				$i = 1;
 				if ($roles) {
@@ -497,10 +612,12 @@ $roles = $c->query(
 						$roleName = (string) $role->r_name;
 						$roleCode = (string) $role->code;
 						$roleScope = (string) $role->r_scope;
+						$sortOrder = (int) $role->sortorder;
 						?>
-						<tr>
-							<td><?php echo $i++; ?></td>
+						<tr class="role-sort-row" data-role-row data-role-id="<?php echo $roleId; ?>" draggable="true">
+							<td><button type="button" class="role-sort-handle" data-role-drag-handle aria-label="Drag to reorder role" title="Drag to reorder"><i class="fas fa-grip-vertical" aria-hidden="true"></i></button><span data-role-number><?php echo $i++; ?></span></td>
 							<td><?php echo htmlspecialchars($roleName, ENT_QUOTES, 'UTF-8'); ?></td>
+							<td data-role-sortorder><?php echo $sortOrder; ?></td>
 							<td><?php echo htmlspecialchars((string) $role->r_date_created, ENT_QUOTES, 'UTF-8'); ?></td>
 							<td><?php echo (int) $role->r_active === 1 ? 'Enabled' : 'Disabled'; ?></td>
 							<td>
@@ -514,6 +631,7 @@ $roles = $c->query(
 										data-role-code="<?php echo htmlspecialchars($roleCode, ENT_QUOTES, 'UTF-8'); ?>"
 										data-role-scope="<?php echo htmlspecialchars($roleScope, ENT_QUOTES, 'UTF-8'); ?>"
 										data-role-active="<?php echo (int) $role->r_active === 1 ? '1' : '0'; ?>"
+										data-role-sortorder="<?php echo $sortOrder; ?>"
 									>Edit</button>
 									<?php if ($assignedUserCount === 0): ?>
 										<button
@@ -534,7 +652,7 @@ $roles = $c->query(
 				} else {
 					?>
 					<tr>
-						<td colspan="5">Could not load roles. Check the server error log.</td>
+						<td colspan="6">Could not load roles. Check the server error log.</td>
 					</tr>
 					<?php
 					error_log('Could not load role list: ' . $c->error);
@@ -565,6 +683,10 @@ $roles = $c->query(
 			<label class="role-form-field">
 				Role name
 				<input type="text" name="r_name" maxlength="32" required value="<?php echo htmlspecialchars((string) $roleFormValues['name'], ENT_QUOTES, 'UTF-8'); ?>">
+			</label>
+			<label class="role-form-field">
+				Sort order
+				<input type="number" name="sortorder" min="0" step="1" required value="<?php echo htmlspecialchars((string) $roleFormValues['sortorder'], ENT_QUOTES, 'UTF-8'); ?>">
 			</label>
 			<label class="role-active-field">
 				<input type="checkbox" name="r_active" value="1"<?php echo $roleFormValues['active'] ? ' checked' : ''; ?>>
@@ -602,6 +724,7 @@ $roles = $c->query(
 	var deleteModal = document.getElementById('role-delete-modal');
 	var editForm = document.getElementById('role-edit-form');
 	var deleteForm = deleteModal.querySelector('form');
+	var defaultSortOrder = <?php echo json_encode($nextSortOrder); ?>;
 	var pageBodyOverflow = '';
 
 	function showModal(modal) {
@@ -627,6 +750,7 @@ $roles = $c->query(
 		editForm.elements.r_name.value = values.name || '';
 		editForm.elements.code.value = values.code || '';
 		editForm.elements.r_scope.value = values.scope || 'Local';
+		editForm.elements.sortorder.value = values.sortorder !== undefined ? values.sortorder : defaultSortOrder;
 		editForm.elements.r_active.checked = values.active !== false && String(values.active) !== '0';
 		editModal.querySelector('#role-modal-title').textContent = values.id ? 'Edit role' : 'Add role';
 		var errorMessage = editModal.querySelector('.role-modal-error');
@@ -640,7 +764,7 @@ $roles = $c->query(
 	document.addEventListener('click', function (event) {
 		var addButton = event.target.closest('[data-role-add]');
 		if (addButton) {
-			openEditModal({ id: '', name: '', code: '', scope: 'Local', active: true }, false);
+			openEditModal({ id: '', name: '', code: '', scope: 'Local', sortorder: defaultSortOrder, active: true }, false);
 			return;
 		}
 
@@ -651,6 +775,7 @@ $roles = $c->query(
 				name: editButton.dataset.roleName,
 				code: editButton.dataset.roleCode,
 				scope: editButton.dataset.roleScope,
+				sortorder: editButton.dataset.roleSortorder,
 				active: editButton.dataset.roleActive === '1'
 			}, false);
 			return;
@@ -677,6 +802,125 @@ $roles = $c->query(
 		}
 	});
 
+	var roleBody = document.getElementById('role-management-body');
+	var roleOrderNotice = document.getElementById('role-order-notice');
+	var draggedRoleRow = null;
+	var originalRoleRows = [];
+
+	function getRoleRows() {
+		return Array.prototype.slice.call(roleBody.querySelectorAll('[data-role-row]'));
+	}
+
+	function setRoleOrderNotice(message, success) {
+		roleOrderNotice.textContent = message;
+		roleOrderNotice.className = 'role-notice ' + (success ? 'success' : 'error');
+		roleOrderNotice.hidden = false;
+	}
+
+	function restoreRoleRows(rows) {
+		rows.forEach(function (row) {
+			roleBody.appendChild(row);
+		});
+	}
+
+	if (roleBody) {
+		roleBody.addEventListener('dragstart', function (event) {
+			var handle = event.target.closest('[data-role-drag-handle]');
+			var row = event.target.closest('[data-role-row]');
+			if (!handle || !row) {
+				event.preventDefault();
+				return;
+			}
+			draggedRoleRow = row;
+			originalRoleRows = getRoleRows();
+			row.classList.add('is-dragging');
+			if (event.dataTransfer) {
+				event.dataTransfer.effectAllowed = 'move';
+				event.dataTransfer.setData('text/plain', row.dataset.roleId);
+			}
+		});
+
+		roleBody.addEventListener('dragover', function (event) {
+			if (!draggedRoleRow) {
+				return;
+			}
+			var targetRow = event.target.closest('[data-role-row]');
+			if (!targetRow || targetRow === draggedRoleRow) {
+				return;
+			}
+			event.preventDefault();
+			var targetBounds = targetRow.getBoundingClientRect();
+			var insertBefore = event.clientY < targetBounds.top + targetBounds.height / 2;
+			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
+				row.classList.remove('is-drop-target');
+			});
+			targetRow.classList.add('is-drop-target');
+			if (insertBefore) {
+				roleBody.insertBefore(draggedRoleRow, targetRow);
+			} else {
+				roleBody.insertBefore(draggedRoleRow, targetRow.nextSibling);
+			}
+		});
+
+		roleBody.addEventListener('drop', function (event) {
+			if (!draggedRoleRow) {
+				return;
+			}
+			event.preventDefault();
+			draggedRoleRow.classList.remove('is-dragging');
+			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
+				row.classList.remove('is-drop-target');
+			});
+			var previousRows = originalRoleRows.slice();
+			var reorderedRows = getRoleRows();
+			if (!reorderedRows.some(function (row, index) { return row !== previousRows[index]; })) {
+				draggedRoleRow = null;
+				return;
+			}
+			var formData = new FormData();
+			formData.append('role_action', 'sort');
+			formData.append('role_csrf', <?php echo json_encode($roleCsrf); ?>);
+			reorderedRows.forEach(function (row) {
+				formData.append('role_order[]', row.dataset.roleId);
+			});
+			draggedRoleRow = null;
+
+			fetch(window.location.href, {
+				method: 'POST',
+				body: formData,
+				credentials: 'same-origin',
+				headers: { 'Accept': 'application/json' }
+			}).then(function (response) {
+				return response.json().then(function (result) {
+					if (!response.ok || !result.success) {
+						throw new Error(result.message || 'Could not save role order.');
+					}
+					return result;
+				});
+			}).then(function (result) {
+				getRoleRows().forEach(function (row, index) {
+					row.querySelector('[data-role-number]').textContent = String(index + 1);
+					row.querySelector('[data-role-sortorder]').textContent = String(index);
+				});
+				setRoleOrderNotice(result.message, true);
+			}).catch(function (error) {
+				restoreRoleRows(previousRows);
+				setRoleOrderNotice(error.message || 'Could not save role order.', false);
+			});
+		});
+
+		roleBody.addEventListener('dragend', function () {
+			if (draggedRoleRow) {
+				draggedRoleRow.classList.remove('is-dragging');
+				restoreRoleRows(originalRoleRows);
+			}
+			roleBody.querySelectorAll('.is-drop-target').forEach(function (row) {
+				row.classList.remove('is-drop-target');
+			});
+			draggedRoleRow = null;
+		});
+	}
+
 	var reopenEditModal = <?php echo $roleFormOpen ? 'true' : 'false'; ?>;
 	if (reopenEditModal) {
 		openEditModal(<?php
@@ -686,6 +930,7 @@ $roles = $c->query(
 					'name' => $roleFormValues['name'],
 					'code' => $roleFormValues['code'],
 					'scope' => $roleFormValues['scope'],
+					'sortorder' => $roleFormValues['sortorder'],
 					'active' => $roleFormValues['active']
 				),
 				JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT

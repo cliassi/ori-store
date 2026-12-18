@@ -530,7 +530,7 @@ $users = select(
 	"u.*, r.id AS assigned_role_id, r.r_name AS assigned_role_name",
 	"sys_user u, sys_user_role ur, sys_role r",
 	"u.id>1 and u.id=ur_user_id AND r.id=ur_role_id $filter",
-	"GROUP BY u.id, r.id ORDER BY r.r_name ASC, u.u_fullname ASC, r.id ASC"
+	"GROUP BY u.id, r.id ORDER BY r.sortorder ASC, r.r_name ASC, u.u_fullname ASC, r.id ASC"
 );
 
 $usersByRole = array();
