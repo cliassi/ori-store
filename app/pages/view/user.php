@@ -77,7 +77,10 @@ if ((int) uid() === 1 && isset($post->custom_push_send)) {
 	} else {
 		global $c;
 		$activeUser = $c->prepare(
-			'SELECT id FROM sys_user WHERE id = ? AND id > 1 AND u_status = 1 AND last_login IS NOT NULL LIMIT 1'
+			"SELECT id FROM sys_user
+			 WHERE id = ? AND id > 1 AND u_status = 1
+			   AND NULLIF(TRIM(last_login), '') IS NOT NULL
+			 LIMIT 1"
 		);
 		if (!$activeUser) {
 			error_log('Custom user push session lookup prepare failed: ' . $c->error);
@@ -680,6 +683,8 @@ print "<style>
 	.user-role-chevron { width: 0; height: 0; flex: 0 0 auto; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid currentColor; transition: transform .15s ease; }
 	.user-role-toggle[aria-expanded='true'] .user-role-chevron { transform: rotate(90deg); }
 	.user-role-rows[hidden] { display: none !important; }
+	.user-custom-push-open { padding: 0; border: 0; background: transparent; color: #2563eb; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+	.user-custom-push-open:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 	.user-mobile-status-cell { width: 42px; min-width: 42px; padding: 4px !important; text-align: center; }
 	.user-mobile-power-form { display: inline-flex; margin: 0; vertical-align: middle; }
 	.user-mobile-power-button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; vertical-align: middle; cursor: pointer; }
@@ -741,7 +746,7 @@ if (!$usersByRole) {
 			print "<td>$i</td>";
 			$userFullName = htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8');
 			if ((int) uid() === 1 && !empty($user->last_login)) {
-				print "<td><button type='button' class='user-custom-push-open' data-custom-push-user='$userId' data-custom-push-name='$userFullName'>$userFullName</button></td>";
+				print "<td><button type='button' class='user-custom-push-open' data-custom-push-open data-custom-push-user='$userId' data-custom-push-name='$userFullName'>$userFullName</button></td>";
 			} else {
 				print "<td>$userFullName</td>";
 			}
@@ -910,11 +915,32 @@ if (!$usersByRole) {
 	</script>";
 }
 print "<br /><br />";
+if ((int) uid() === 1) {
+	$customPushCsrf = isset($_SESSION[$customPushCsrfKey]) ? (string) $_SESSION[$customPushCsrfKey] : '';
+	print "<div id='custom-push-modal' class='notification-modal' hidden>";
+	print "<div class='notification-modal-backdrop' data-notification-close></div>";
+	print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='custom-push-title' tabindex='-1'>";
+	print "<header class='notification-dialog-header'><div><h2 id='custom-push-title'>Send custom push</h2><p>To <span data-custom-push-recipient></span></p></div>";
+	print "<button type='button' class='notification-close' data-notification-close aria-label='Close custom push form'>&times;</button></header>";
+	print "<form method='post' class='custom-push-form'>";
+	print "<input type='hidden' name='custom_push_send' value='1'>";
+	print "<input type='hidden' name='custom_push_csrf' value='" . htmlspecialchars($customPushCsrf, ENT_QUOTES, 'UTF-8') . "'>";
+	print "<input type='hidden' name='custom_push_user' value=''>";
+	print "<label for='custom-push-title-input'>Title</label>";
+	print "<input id='custom-push-title-input' class='form-control' type='text' name='custom_push_title' value='Custom Notification' maxlength='120' required>";
+	print "<label for='custom-push-message-input'>Message</label>";
+	print "<textarea id='custom-push-message-input' class='form-control' name='custom_push_message' rows='4' maxlength='2000' required></textarea>";
+	print "<div class='custom-push-actions'><button type='button' class='notification-disable' data-notification-close>Cancel</button><button type='submit' class='notification-save'>Send push</button></div>";
+	print "</form></section></div>";
+}
 if ($totpResetMessage !== '') {
 	print "<p class='text-center'>" . htmlspecialchars($totpResetMessage, ENT_QUOTES, 'UTF-8') . "</p>";
 }
 if ($mobileLogoutMessage !== '') {
 	print "<p class='text-center'>" . htmlspecialchars($mobileLogoutMessage, ENT_QUOTES, 'UTF-8') . "</p>";
+}
+if ($customPushMessage !== '') {
+	print "<p class='text-center alert alert-info'>" . htmlspecialchars($customPushMessage, ENT_QUOTES, 'UTF-8') . "</p>";
 }
 ?>
 
@@ -934,6 +960,10 @@ if ($mobileLogoutMessage !== '') {
 		color: #2563eb;
 		text-decoration: underline;
 	}
+	.custom-push-form label { display: block; margin: 0 0 6px; color: #334155; font-weight: 600; }
+	.custom-push-form .form-control { margin: 0 0 14px; }
+	.custom-push-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+	.custom-push-actions button { padding: 9px 14px; border: 0; border-radius: 6px; cursor: pointer; }
 	.notification-modal[hidden] {
 		display: none !important;
 	}
@@ -1191,6 +1221,21 @@ if ($mobileLogoutMessage !== '') {
 				if (actionInput) {
 					actionInput.value = actionButton.dataset.notificationAction;
 				}
+			}
+
+			var customPushOpenButton = event.target.closest('[data-custom-push-open]');
+			if (customPushOpenButton) {
+				var customPushModal = document.getElementById('custom-push-modal');
+				if (!customPushModal) return;
+				customPushModal.querySelector('[name="custom_push_user"]').value = customPushOpenButton.dataset.customPushUser || '';
+				customPushModal.querySelector('[data-custom-push-recipient]').textContent = customPushOpenButton.dataset.customPushName || '';
+				customPushModal.querySelector('[name="custom_push_title"]').value = 'Custom Notification';
+				customPushModal.querySelector('[name="custom_push_message"]').value = '';
+				openModal(
+					customPushModal,
+					customPushOpenButton
+				);
+				return;
 			}
 
 			var openButton = event.target.closest('[data-notification-open]');
