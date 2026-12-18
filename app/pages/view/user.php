@@ -4,6 +4,9 @@ $totpResetCsrfKey = APP . '_totp_reset_csrf';
 $mobileLogoutMessage = '';
 $mobileLogoutCsrfKey = APP . '_mobile_logout_csrf';
 $mobileLogoutFlashKey = APP . '_mobile_logout_flash';
+$customPushCsrfKey = APP . '_custom_user_push_csrf';
+$customPushFlashKey = APP . '_custom_user_push_flash';
+$customPushMessage = '';
 $notificationSettingsMessage = '';
 $notificationSettingsTargetUserId = 0;
 $notificationSettingsRestoreScroll = 0;
@@ -26,6 +29,10 @@ if (isset($_SESSION[$mobileLogoutFlashKey])) {
 	$mobileLogoutMessage = (string) $_SESSION[$mobileLogoutFlashKey];
 	unset($_SESSION[$mobileLogoutFlashKey]);
 }
+if (isset($_SESSION[$customPushFlashKey])) {
+	$customPushMessage = (string) $_SESSION[$customPushFlashKey];
+	unset($_SESSION[$customPushFlashKey]);
+}
 
 if ((int) uid() === 1 && !isset($_SESSION[$mobileLogoutCsrfKey])) {
 	try {
@@ -33,6 +40,110 @@ if ((int) uid() === 1 && !isset($_SESSION[$mobileLogoutCsrfKey])) {
 	} catch (Throwable $error) {
 		$_SESSION[$mobileLogoutCsrfKey] = '';
 	}
+}
+
+if ((int) uid() === 1 && !isset($_SESSION[$customPushCsrfKey])) {
+	try {
+		$_SESSION[$customPushCsrfKey] = bin2hex(random_bytes(32));
+	} catch (Throwable $error) {
+		$_SESSION[$customPushCsrfKey] = '';
+	}
+}
+
+if ((int) uid() === 1 && isset($post->custom_push_send)) {
+	$customPushMessage = 'Push notification could not be sent.';
+	$postedCsrf = isset($post->custom_push_csrf) && is_scalar($post->custom_push_csrf)
+		? (string) $post->custom_push_csrf
+		: '';
+	$targetUserId = isset($post->custom_push_user) && is_scalar($post->custom_push_user)
+		? filter_var($post->custom_push_user, FILTER_VALIDATE_INT, array('options' => array('min_range' => 2)))
+		: false;
+	$title = isset($post->custom_push_title) && is_scalar($post->custom_push_title)
+		? trim((string) $post->custom_push_title)
+		: '';
+	$message = isset($post->custom_push_message) && is_scalar($post->custom_push_message)
+		? trim((string) $post->custom_push_message)
+		: '';
+	$title = $title !== '' ? $title : 'Custom Notification';
+
+	if (
+		!isset($_SESSION[$customPushCsrfKey])
+		|| $_SESSION[$customPushCsrfKey] === ''
+		|| !hash_equals($_SESSION[$customPushCsrfKey], $postedCsrf)
+	) {
+		$customPushMessage = 'Push request rejected. Refresh the page and try again.';
+	} elseif ($targetUserId === false || $message === '' || strlen($title) > 120 || strlen($message) > 2000) {
+		$customPushMessage = 'Enter a message (up to 2,000 characters) and a title no longer than 120 characters.';
+	} else {
+		global $c;
+		$activeUser = $c->prepare(
+			'SELECT id FROM sys_user WHERE id = ? AND id > 1 AND u_status = 1 AND last_login IS NOT NULL LIMIT 1'
+		);
+		if (!$activeUser) {
+			error_log('Custom user push session lookup prepare failed: ' . $c->error);
+		} else {
+			$activeUser->bind_param('i', $targetUserId);
+			$activeUserFound = $activeUser->execute();
+			$activeUserResult = $activeUserFound ? $activeUser->get_result() : false;
+			$activeUserRow = $activeUserResult ? $activeUserResult->fetch_assoc() : false;
+			$activeUser->close();
+
+			if (!$activeUserFound || !$activeUserRow) {
+				$customPushMessage = 'This user is logged out and cannot receive a push notification.';
+			} else {
+				$pushType = 'a';
+				$subscriptions = $c->prepare(
+					"SELECT DISTINCT uuid FROM push_client WHERE `type` = ? AND id = ? AND uuid <> ''"
+				);
+				if (!$subscriptions) {
+					error_log('Custom user push subscription lookup prepare failed: ' . $c->error);
+				} else {
+					$subscriptions->bind_param('si', $pushType, $targetUserId);
+					$subscriptionsFound = $subscriptions->execute();
+					$subscriptionResult = $subscriptionsFound ? $subscriptions->get_result() : false;
+					$deviceCount = 0;
+					$acceptedCount = 0;
+					if ($subscriptionResult) {
+						while ($subscription = $subscriptionResult->fetch_assoc()) {
+							$deviceCount++;
+							$result = function_exists('sendPush')
+								? sendPush((string) $subscription['uuid'], $message, $title, 'a', (int) $targetUserId)
+								: false;
+							$accepted = $result !== false;
+							if (is_array($result) && isset($result['status'])) {
+								$accepted = (int) $result['status'] >= 200 && (int) $result['status'] < 300;
+							} elseif (is_array($result) && array_key_exists('queued', $result)) {
+								$accepted = !empty($result['queued']);
+							}
+							if ($accepted) {
+								$acceptedCount++;
+							}
+						}
+					}
+					$subscriptions->close();
+					if (!$subscriptionsFound) {
+						error_log('Custom user push subscription lookup failed.');
+					} elseif ($deviceCount === 0) {
+						logPushDeliveryAttempt('a', (int) $targetUserId, null, $title, $message, 'no_subscription');
+						$customPushMessage = 'This user has no registered mobile push subscription.';
+					} elseif ($acceptedCount > 0) {
+						$customPushMessage = "Push notification sent to {$acceptedCount} device(s).";
+					} else {
+						$customPushMessage = 'Push delivery failed for this user.';
+					}
+				}
+			}
+		}
+	}
+
+	try {
+		$_SESSION[$customPushCsrfKey] = bin2hex(random_bytes(32));
+	} catch (Throwable $error) {
+		$_SESSION[$customPushCsrfKey] = '';
+	}
+	$_SESSION[$customPushFlashKey] = $customPushMessage;
+	redir('/store/user');
+	exit;
 }
 
 if ((int) uid() === 1) {
@@ -628,7 +739,12 @@ if (!$usersByRole) {
 			$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
 			print "<tr>";
 			print "<td>$i</td>";
-			print "<td>$user->u_fullname</td>";
+			$userFullName = htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8');
+			if ((int) uid() === 1 && !empty($user->last_login)) {
+				print "<td><button type='button' class='user-custom-push-open' data-custom-push-user='$userId' data-custom-push-name='$userFullName'>$userFullName</button></td>";
+			} else {
+				print "<td>$userFullName</td>";
+			}
 			$mobileSessionActive = !empty($user->last_login);
 			$mobilePowerIcon = $mobileSessionActive
 				? '/store/assets/power-green.png'
