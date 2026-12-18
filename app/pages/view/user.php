@@ -549,15 +549,11 @@ while ($user = mysqli_fetch_object($users)) {
 	$usersByRole[$roleId]['users'][] = $user;
 }
 
-print "<div class='user-add-toolbar'>" . options2(
-	'user',
-	'',
-	array('add'),
-	'',
-	true,
-	'btn user-add-button',
-	'<i class="fas fa-plus" aria-hidden="true"></i><span>Add User</span>'
-) . "</div>";
+if (hasAccess('user', 'add')) {
+	print "<div class='user-add-toolbar'><a class='btn user-add-button' href='"
+		. htmlspecialchars(ROOT . '/user/add', ENT_QUOTES, 'UTF-8')
+		. "'><i class='fas fa-plus' aria-hidden='true'></i><span>Add User</span></a></div>";
+}
 print "<style>
 	.user-add-toolbar { display: flex; justify-content: flex-end; margin: 0 0 14px; }
 	.user-add-button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 17px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #4b83ff, #2863df); color: #fff; font-weight: 600; box-shadow: 0 4px 10px rgba(40, 99, 223, .22); transition: transform .15s ease, box-shadow .15s ease, background .15s ease; }
