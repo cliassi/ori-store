@@ -23,6 +23,15 @@ $notifyCustomerOrderApproval = function ($customerId, $orderId) {
 };
 
 $createSingleItemInvoice = function ($order, $item) {
+  $creatorId = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : 0;
+  if ($creatorId < 1 && function_exists('uid')) {
+    $creatorId = (int)uid();
+  }
+  if ($creatorId < 1) {
+    error_log('Customer order invoice creation skipped: no authenticated creator ID.');
+    return 0;
+  }
+
   $variance = R::load('product_variance', (int)$item->product_variance_id);
   if (!$variance || !$variance->id) {
     return 0;
@@ -38,6 +47,7 @@ $createSingleItemInvoice = function ($order, $item) {
   $invoice->invoice_date = $order->invoice_date ?: today();
   $invoice->delivery_date = $invoice->invoice_date;
   $invoice->status = 'approved';
+  $invoice->created_by = $creatorId;
   $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
   $invoiceId = R::store($invoice);
   if (!$invoiceId) {

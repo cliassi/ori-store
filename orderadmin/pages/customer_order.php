@@ -35,6 +35,15 @@ if (isset($post) && !empty($post->update_item_quantity)) {
 }
 
 $createOrderItemInvoice = function ($orderId, $customerId, $invoiceDate, $item) {
+    $creatorId = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : 0;
+    if ($creatorId < 1 && function_exists('uid')) {
+        $creatorId = (int)uid();
+    }
+    if ($creatorId < 1) {
+        error_log('Customer order invoice creation skipped: no authenticated creator ID.');
+        return 0;
+    }
+
     $variance = R::load('product_variance', (int)$item['product_variance_id']);
     if (!$variance || !$variance->id) {
         return 0;
@@ -50,7 +59,7 @@ $createOrderItemInvoice = function ($orderId, $customerId, $invoiceDate, $item) 
     $invoice->invoice_date = $invoiceDate ?: today();
     $invoice->delivery_date = $invoice->invoice_date;
     $invoice->status = 'approved';
-    $invoice->created_by = isset($_SESSION['UID']) ? (int)$_SESSION['UID'] : (function_exists('uid') ? uid() : null);
+    $invoice->created_by = $creatorId;
     $invoice->branch_id = isset($_SESSION['branch_id']) ? (int)$_SESSION['branch_id'] : 1;
     $invoiceId = R::store($invoice);
     if (!$invoiceId) {
@@ -125,6 +134,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
         foreach ($ordersToApprove as $orderId => $orderData) {
             $approvedItemIds = [];
             $orderProductNames = [];
+            $lastInvoiceId = 0;
             foreach ($orderData['items'] as $item) {
                 $invoiceId = $createOrderItemInvoice(
                     $orderId,
@@ -134,6 +144,7 @@ if (isset($post) && !empty($post->bulk_approve)) {
                 );
                 if ($invoiceId) {
                     $approvedItemIds[] = (int)$item['id'];
+                    $lastInvoiceId = (int)$invoiceId;
                     $bulkApprovedItems++;
                     $productName = isset($item['product_name']) ? trim((string)$item['product_name']) : '';
                     if ($productName === '' && !empty($item['product_id'])) {
@@ -148,14 +159,18 @@ if (isset($post) && !empty($post->bulk_approve)) {
             }
 
             if ($approvedItemIds) {
-                $approvedItemIdList = implode(',', $approvedItemIds);
-                mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = " . (int)$orderId . " AND id IN ($approvedItemIdList)");
-
                 $remainingResult = mysqli_query($c, "SELECT COUNT(*) AS remaining FROM customer_order_item WHERE customer_order_id = " . (int)$orderId);
                 $remainingRow = $remainingResult ? mysqli_fetch_assoc($remainingResult) : null;
                 $remaining = $remainingRow ? (int)$remainingRow['remaining'] : 0;
-                if ($remaining === 0) {
-                    mysqli_query($c, "DELETE FROM customer_order WHERE id = " . (int)$orderId);
+                if ($remaining > 0 && $remaining === count($approvedItemIds)) {
+                    mysqli_query(
+                        $c,
+                        "UPDATE customer_order SET status='ordered', invoice_id=" . (int)$lastInvoiceId
+                        . " WHERE id=" . (int)$orderId
+                    );
+                } else {
+                    $approvedItemIdList = implode(',', $approvedItemIds);
+                    mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = " . (int)$orderId . " AND id IN ($approvedItemIdList)");
                 }
 
                 $customerId = (int)$orderData['customer_id'];
@@ -326,6 +341,7 @@ if ($approveId) {
     $itemsResult = mysqli_query($c, $itemsSql);
 
     $approvedItemIds = [];
+    $lastInvoiceId = 0;
     while ($item = mysqli_fetch_assoc($itemsResult)) {
         $varianceId = isset($item['product_variance_id']) ? (int)$item['product_variance_id'] : 0;
         if ($varianceId <= 0) continue;
@@ -338,18 +354,22 @@ if ($approveId) {
         );
         if ($invoiceId && isset($item['id'])) {
             $approvedItemIds[] = (int)$item['id'];
+            $lastInvoiceId = (int)$invoiceId;
         }
     }
 
     if (!empty($approvedItemIds)) {
-        $approvedList = implode(',', array_values(array_filter(array_map('intval', $approvedItemIds))));
-        mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = $id AND id IN ($approvedList)");
-    }
-
-    $remainRes = mysqli_query($c, "SELECT COUNT(*) c FROM customer_order_item WHERE customer_order_id = $id");
-    $remain = $remainRes ? (int)mysqli_fetch_object($remainRes)->c : 0;
-    if ($remain <= 0) {
-        mysqli_query($c, "DELETE FROM customer_order WHERE id = $id");
+        $itemCountRes = mysqli_query($c, "SELECT COUNT(*) c FROM customer_order_item WHERE customer_order_id = $id");
+        $itemCount = $itemCountRes ? (int)mysqli_fetch_object($itemCountRes)->c : 0;
+        if ($itemCount > 0 && $itemCount === count($approvedItemIds)) {
+            mysqli_query(
+                $c,
+                "UPDATE customer_order SET status='ordered', invoice_id=" . (int)$lastInvoiceId . " WHERE id=$id"
+            );
+        } else {
+            $approvedList = implode(',', array_values(array_filter(array_map('intval', $approvedItemIds))));
+            mysqli_query($c, "DELETE FROM customer_order_item WHERE customer_order_id = $id AND id IN ($approvedList)");
+        }
     }
 
     if (!empty($approvedItemIds)) {
