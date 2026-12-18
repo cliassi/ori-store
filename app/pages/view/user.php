@@ -569,6 +569,12 @@ print "<style>
 	.user-role-chevron { width: 0; height: 0; flex: 0 0 auto; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid currentColor; transition: transform .15s ease; }
 	.user-role-toggle[aria-expanded='true'] .user-role-chevron { transform: rotate(90deg); }
 	.user-role-rows[hidden] { display: none !important; }
+	.user-mobile-status-cell { width: 42px; min-width: 42px; padding: 4px !important; text-align: center; }
+	.user-mobile-power-form { display: inline-flex; margin: 0; vertical-align: middle; }
+	.user-mobile-power-button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; vertical-align: middle; cursor: pointer; }
+	.user-mobile-power-button img { display: block; width: 20px; height: 20px; object-fit: contain; }
+	.user-mobile-power-button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+	.user-mobile-power-button:disabled { cursor: default; opacity: 1; }
 	.user-list-table .user-extra-column { display: none !important; }
 	.user-list-table.show-extra-columns .user-extra-column { display: table-cell !important; }
 	.user-list-table .user-column-toggle-gutter { width: 30px; min-width: 30px; padding: 3px !important; border-left: 0 !important; border-right: 0 !important; text-align: center; }
@@ -585,7 +591,7 @@ if (!$usersByRole) {
 	print "<p class='text-center'>No users found.</p>";
 } else {
 	print "<div class='user-list-wrap'><table id='user-list-table' class='table table-bordered table-striped user-list-table'>
-		<thead><tr><th>Sl.</th><th>Name</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>Status</th>
+		<thead><tr><th>Sl.</th><th>Name</th><th class='user-mobile-status-cell'>Mobile</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>Status</th>
 			<th class='user-column-toggle-gutter'><button type='button' class='user-column-toggle' data-user-columns-toggle aria-expanded='false' aria-controls='user-list-table' aria-label='Show login, mobile session, and authenticator columns' title='Show additional columns'>
 				<svg viewBox='0 0 32 32' aria-hidden='true' focusable='false'>
 					<path d='M14 4v24M18 4v24'/>
@@ -600,7 +606,7 @@ if (!$usersByRole) {
 		$roleRowsId = 'user-role-rows-' . (int) $roleId;
 		$roleExpanded = $roleIndex === 0;
 		$roleRowsHidden = $roleExpanded ? '' : ' hidden';
-		print "<tbody><tr class='user-role-group'><th colspan='10' data-user-role-colspan scope='rowgroup'><button type='button' class='user-role-toggle' data-user-role-toggle aria-expanded='" . ($roleExpanded ? 'true' : 'false') . "' aria-controls='$roleRowsId'><span class='user-role-chevron' aria-hidden='true'></span><span class='user-role-title'>$roleName</span><span class='text-muted'>(" . count($roleGroup['users']) . ")</span></button></th></tr></tbody>";
+		print "<tbody><tr class='user-role-group'><th colspan='11' data-user-role-colspan scope='rowgroup'><button type='button' class='user-role-toggle' data-user-role-toggle aria-expanded='" . ($roleExpanded ? 'true' : 'false') . "' aria-controls='$roleRowsId'><span class='user-role-chevron' aria-hidden='true'></span><span class='user-role-title'>$roleName</span><span class='text-muted'>(" . count($roleGroup['users']) . ")</span></button></th></tr></tbody>";
 		print "<tbody id='$roleRowsId' class='user-role-rows'$roleRowsHidden>";
 		foreach ($roleGroup['users'] as $user) {
 			$userId = (int) $user->id;
@@ -623,6 +629,28 @@ if (!$usersByRole) {
 			print "<tr>";
 			print "<td>$i</td>";
 			print "<td>$user->u_fullname</td>";
+			$mobileSessionActive = !empty($user->last_login);
+			$mobilePowerIcon = $mobileSessionActive
+				? '/store/assets/power-green.png'
+				: '/store/assets/power-red.png';
+			$mobilePowerTitle = $mobileSessionActive
+				? 'Mobile session active'
+				: 'Mobile session logged out';
+			print "<td class='user-mobile-status-cell'>";
+			if ($mobileSessionActive && (int) uid() === 1) {
+				print "<form method='post' class='user-mobile-power-form' onsubmit=\"return confirm('Log this user out of the mobile app?');\">
+					<input type='hidden' name='mobile_logout_user' value='" . (int) $user->id . "' />
+					<input type='hidden' name='mobile_logout_csrf' value='" . htmlspecialchars($_SESSION[$mobileLogoutCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
+					<button type='submit' class='user-mobile-power-button' aria-label='Log out mobile session' title='Log out mobile session'>
+						<img src='$mobilePowerIcon' alt='' />
+					</button>
+				</form>";
+			} else {
+				print "<button type='button' class='user-mobile-power-button' disabled aria-label='$mobilePowerTitle' title='$mobilePowerTitle'>
+					<img src='$mobilePowerIcon' alt='' />
+				</button>";
+			}
+			print "</td>";
 			print "<td><a href='?loginas=$user->id'>$user->u_username</a>";
 			if (uid() == 1) {
 				print "<a href='?loginas=$user->id' class='frht'><i class='glyphicon glyphicon-log-in'></i></a>";
@@ -710,13 +738,6 @@ if (!$usersByRole) {
 			print "<td class='user-extra-column'>";
 			if (!empty($user->last_login)) {
 				print htmlspecialchars((string) $user->last_login, ENT_QUOTES, 'UTF-8');
-				if ((int) uid() === 1) {
-					print "<form method='post' onsubmit=\"return confirm('Log this user out of the mobile app?');\">
-						<input type='hidden' name='mobile_logout_user' value='" . (int) $user->id . "' />
-						<input type='hidden' name='mobile_logout_csrf' value='" . htmlspecialchars($_SESSION[$mobileLogoutCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
-						<button type='submit' class='btn btn-warning btn-sm'>Log out mobile</button>
-					</form>";
-				}
 			} else {
 				print "Not logged in";
 			}
@@ -754,7 +775,7 @@ if (!$usersByRole) {
 					columnToggle.setAttribute('aria-label', label);
 					columnToggle.setAttribute('title', expanded ? 'Hide additional columns' : 'Show additional columns');
 					table.querySelectorAll('[data-user-role-colspan]').forEach(function (cell) {
-						cell.colSpan = expanded ? 13 : 10;
+						cell.colSpan = expanded ? 14 : 11;
 					});
 					var screenReaderLabel = columnToggle.querySelector('.sr-only');
 					if (screenReaderLabel) screenReaderLabel.textContent = label;
