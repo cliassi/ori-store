@@ -205,7 +205,7 @@ if(isset($post->save_delivery)){
 <form method="post">
 <table class="table table-bordered">
 	<tr>
-    <th colspan="7">
+    <th colspan="11">
 
       <?php if(uid()==1 || uid()==21 || isUserIn(['apple', 'melon'])){ ?>
       <!-- <a data-toggle='modal' data-target='.office' class='btn btn-primary'>Office Expense</a> 
@@ -220,7 +220,7 @@ if(isset($post->save_delivery)){
       <?php } ?>
     </th>
   </tr>
-	<tr><th></th><th>No.</th><th>D&D</th><th>INV #</th><th>Customer</th><th>Products</th><th>Goods</th><th>Quantity</th><th>Total</th><th>Profit</th><th>Status</th><th>Salesman</th><th></th></tr>
+	<tr><th></th><th>No.</th><th>D&D</th><th>INV #</th><th>Customer</th><th>Products</th><th>Goods</th><th>Quantity</th><th>Total</th><th>Profit</th><th></th></tr>
 
   <?php
 
@@ -284,8 +284,6 @@ if(isset($post->save_delivery)){
       print "<td class='text-right'>".nf0($item->quantity)."</td>";
       print "<td class='text-right'>".nf($item->total)."</td>";
       print "<td class='text-right' title='$item->total - $item->cost'>".nf($item->profit)."</td>";
-      print "<td>Pending</td>";
-      print "<td>$item->salesman</td>";
       // print "<td>".$salesmans[$item->salesman_id]."</td>";
       print "<td>".(isset($get->salesman)?"<button class='btn btn-sm btn-success' name='collect'>Collect for Delivery</button>":"")."</td>";
       sum('total',$item->total);
@@ -295,7 +293,7 @@ if(isset($post->save_delivery)){
       $i++;
     }
 
-  print "<tr><th colspan='7'>TOTAL</th><th class='text-right'>".sum('quantity')."</th><th class='text-right'>".sum('total')."</th><th class='text-right'>".sum('profit')."</th><th></th><th></th></tr>";
+  print "<tr><th colspan='7'>TOTAL</th><th class='text-right'>".sum('quantity')."</th><th class='text-right'>".sum('total')."</th><th class='text-right'>".sum('profit')."</th><th></th></tr>";
   ?>
 </table>
 </form>
