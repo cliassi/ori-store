@@ -81,9 +81,25 @@ function apibdGetRequestType($input, $post)
     if ($type === null) {
         $type = orderadminAuthRequestValue($input, $post, 'user_type');
     }
-    $type = is_string($type) ? trim($type) : '';
+    return apibdNormalizePrincipalType($type);
+}
 
-    return in_array($type, array('a', 'c'), true) ? $type : null;
+function apibdNormalizePrincipalType($type)
+{
+    if (!is_string($type)) {
+        return null;
+    }
+
+    switch (trim($type)) {
+        case 'a':
+        case 's':
+            return 'a';
+        case 'c':
+        case 'b':
+            return 'c';
+        default:
+            return null;
+    }
 }
 
 function apibdGetLoginType($input, $post)
@@ -277,10 +293,13 @@ if ($action === 'login') {
     $principalType = 'c';
     $database = 'store';
 } elseif ($action === 'mobile-session') {
-    $principalType = isset($get->type) && is_string($get->type) ? trim($get->type) : '';
-    if (!in_array($principalType, array('a', 'c'), true)) {
+    $principalType = apibdNormalizePrincipalType(
+        isset($get->type) ? $get->type : null
+    );
+    if ($principalType === null) {
         apibdRespond(400, array('error' => 1, 'active' => false, 'message' => 'User type required'));
     }
+    $get->type = $principalType;
     $database = $principalType === 'c' ? 'store' : 'factory';
 } else {
     $principalType = apibdGetRequestType($input, $post);
@@ -289,6 +308,11 @@ if ($action === 'login') {
             ? array('ok' => false, 'error' => 'User type required')
             : array('error' => 1, 'message' => 'User type required');
         apibdRespond(400, $response);
+    }
+    if (is_object($input)) {
+        $input->type = $principalType;
+    } elseif (is_object($post)) {
+        $post->type = $principalType;
     }
     $database = $principalType === 'c' ? 'store' : 'factory';
 }
