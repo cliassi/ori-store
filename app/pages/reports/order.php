@@ -238,8 +238,8 @@ if(isset($post->save_delivery)){
          LEFT JOIN product line_product ON line_product.id=line_variance.product_id
          WHERE line_item.invoice_id=i.id) particulars,
         SUM(ii.quantity) quantity, SUM(ii.quantity*ii.price) total,
-        SUM(ii.quantity*(IFNULL(ii.price,0)-COALESCE(ii.cost,pv.cost,0))) profit,
-        SUM(ii.quantity*COALESCE(ii.cost,pv.cost,0)) cost FROM invoice i
+        SUM(ii.quantity*(IFNULL(ii.price,0)-COALESCE(NULLIF(ii.cost,0), NULLIF(pv.cost,0), 0))) profit,
+        SUM(ii.quantity*COALESCE(NULLIF(ii.cost,0), NULLIF(pv.cost,0), 0)) cost FROM invoice i
       INNER JOIN invoice_item ii ON i.id=ii.invoice_id 
       INNER JOIN customer c ON c.id=i.customer_id 
       INNER JOIN product_variance pv ON pv.id=ii.product_variance_id 
