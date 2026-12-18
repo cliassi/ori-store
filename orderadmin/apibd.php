@@ -45,7 +45,7 @@ if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS
     exit;
 }
 
-require_once __DIR__ . '/pages/login.php';
+require_once __DIR__ . '/pages/loginbd.php';
 
 $rawRequestBody = file_get_contents('php://input');
 $input = json_decode($rawRequestBody);
@@ -347,7 +347,7 @@ switch ($action) {
         break;
 
     case 'push-login':
-        list($statusCode, $response) = orderadminAuthRegisterPush($connection, $input, $post);
+        list($statusCode, $response) = orderadminAuthRegisterPushBd($connection, $input, $post);
         break;
 
     case 'customer-session':
