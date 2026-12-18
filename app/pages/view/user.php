@@ -526,171 +526,257 @@ if (uid() != 1) {
 	$filter = "AND u_created_by=" . uid();
 }
 
-$users = select("u.*, GROUP_CONCAT(r_name SEPARATOR ', ') AS roles", "sys_user u, sys_user_role ur, sys_role r", "u.id>1 and u.id=ur_user_id AND r.id=ur_role_id $filter", "GROUP BY u.id");
+$users = select(
+	"u.*, r.id AS assigned_role_id, r.r_name AS assigned_role_name",
+	"sys_user u, sys_user_role ur, sys_role r",
+	"u.id>1 and u.id=ur_user_id AND r.id=ur_role_id $filter",
+	"GROUP BY u.id, r.id ORDER BY r.r_name ASC, u.u_fullname ASC, r.id ASC"
+);
 
-print "<table class='table table-bordered table-striped' width='100%'>";
-//<th>Owner</th><th>Logged In?</th><th>Email</th>
-print "<thead>
-	<th>Sl.</th><th>Name</th><th style='width: 50px;'>Entry</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>User Since</th><th>Status</th><th>Last IP</th><th>Last Login Time</th><th>Mobile Session</th><th>Authenticator</th><th>" . options2('user', '', array('add')) . "</th>
-	</thead>";
-print "<tbody>";
+$usersByRole = array();
+$rolesByUser = array();
 $i = 1;
-$owners[uid()] = username();
 while ($user = mysqli_fetch_object($users)) {
-	$avatar = "";
-	if (file_exists("uploads/user/avatar/$user->u_avatar") && nn($user->u_avatar)) {
-		$avatar = "<img src='" . BASEURL . APP . "/uploads/user/avatar/$user->u_avatar' class='w30'>";
-	} else {
-		$avatar = "";
-	}
-	$owners[$user->id] = $user->u_fullname;
-	print "<tr>";
-	print "<td>$i</td>";
-	// print "<td><a href='profile/$user->id'>$user->u_fullname</a></td>";
-	//print "<td><a href='?loginas=$user->id'>$user->u_fullname</a></td>";
-	print "<td>$user->u_fullname</td>";
-	print "<td>$avatar</td>";
-	print "<td><a href='?loginas=$user->id'>$user->u_username</a></td>";
-	if (uid() == 1) {
-		print "<a href='?loginas=$user->id' class='frht'><i class='glyphicon glyphicon-log-in'></i></a>";
-	}
-	print "</td>";
-	print "<td>$user->u_pin</td>";
-	print "<td>$user->pass</td>";
 	$userId = (int) $user->id;
-	$masterNotificationEnabled = (int) $user->order_notification === 1;
-	$notificationModalId = 'notification-modal-' . $userId;
-	$notificationEnabled = false;
-	$userNotificationRoles = isset($notificationRolesByUser[$userId])
-		? $notificationRolesByUser[$userId]
-		: array();
-	foreach ($userNotificationRoles as $role) {
-		$roleId = (int) $role['role_id'];
-		foreach ($notificationTemplates as $template) {
-			$templateId = (int) $template['id'];
-			if (!empty($notificationSettings[$userId][$roleId][$templateId])) {
-				$notificationEnabled = true;
-				break 2;
-			}
-		}
+	$roleId = (int) $user->assigned_role_id;
+	$rolesByUser[$userId][$roleId] = (string) $user->assigned_role_name;
+	if (!isset($usersByRole[$roleId])) {
+		$usersByRole[$roleId] = array(
+			'name' => (string) $user->assigned_role_name,
+			'users' => array()
+		);
 	}
-	$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
+	$usersByRole[$roleId]['users'][] = $user;
+}
 
-	print "<td class='text-center'>";
-	if ((int) uid() === 1) {
-		print "<button type='button' class='notification-open' data-notification-open='$notificationModalId' aria-haspopup='dialog' aria-controls='$notificationModalId'>$notificationLabel</button>";
-		print "<div id='$notificationModalId' class='notification-modal' hidden>";
-		print "<div class='notification-modal-backdrop' data-notification-close></div>";
-		print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='notification-title-$userId' tabindex='-1'>";
-		print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Selected: <span data-notification-selected>" . ($notificationEnabled ? 'Yes' : 'No') . "</span> - Master: <span data-notification-master>" . ($masterNotificationEnabled ? 'On' : 'Off') . "</span></p></div>";
-		print "<button type='button' class='notification-close' data-notification-close aria-label='Close notification settings'>&times;</button></header>";
+print "<div class='user-add-toolbar'>" . options2(
+	'user',
+	'',
+	array('add'),
+	'',
+	true,
+	'btn user-add-button',
+	'<i class="fas fa-plus" aria-hidden="true"></i><span>Add User</span>'
+) . "</div>";
+print "<style>
+	.user-add-toolbar { display: flex; justify-content: flex-end; margin: 0 0 14px; }
+	.user-add-button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 17px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #4b83ff, #2863df); color: #fff; font-weight: 600; box-shadow: 0 4px 10px rgba(40, 99, 223, .22); transition: transform .15s ease, box-shadow .15s ease, background .15s ease; }
+	.user-add-button:hover, .user-add-button:focus-visible { background: linear-gradient(135deg, #3b72ed, #1f54c3); color: #fff; transform: translateY(-1px); box-shadow: 0 6px 14px rgba(40, 99, 223, .3); }
+	.user-add-button:focus-visible { outline: 3px solid rgba(75, 131, 255, .3); outline-offset: 2px; }
+	.user-list-wrap { box-sizing: border-box; width: 100%; overflow-x: auto; padding: 12px 16px 16px; }
+	.user-list-table { width: 100%; min-width: 900px; table-layout: auto; margin-bottom: 0; }
+	.user-list-table th, .user-list-table td { vertical-align: middle; white-space: nowrap; }
+	.user-list-table .user-role-group th { padding: 10px 12px; background: #edf2f8; color: #334155; text-align: left; }
+	.user-role-toggle { display: flex; align-items: center; width: 100%; gap: 9px; padding: 3px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+	.user-role-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+	.user-role-toggle:hover .user-role-title { text-decoration: underline; }
+	.user-role-chevron { width: 0; height: 0; flex: 0 0 auto; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid currentColor; transition: transform .15s ease; }
+	.user-role-toggle[aria-expanded='true'] .user-role-chevron { transform: rotate(90deg); }
+	.user-role-rows[hidden] { display: none !important; }
+	.user-list-table .user-extra-column { display: none !important; }
+	.user-list-table.show-extra-columns .user-extra-column { display: table-cell !important; }
+	.user-list-table .user-column-toggle-gutter { width: 30px; min-width: 30px; padding: 3px !important; border-left: 0 !important; border-right: 0 !important; text-align: center; }
+	.user-column-toggle { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 30px; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: #46556a; cursor: pointer; }
+	.user-column-toggle:hover { background: #e8eef7; color: #1d4ed8; }
+	.user-column-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+	.user-column-toggle svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+	.user-columns-collapse { display: none; }
+	.user-list-table.show-extra-columns .user-columns-expand { display: none; }
+	.user-list-table.show-extra-columns .user-columns-collapse { display: inline; }
+</style>";
 
-		$messageHidden = $notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== ''
-			? ''
-			: ' hidden';
-		print "<p class='notification-save-message' role='status'$messageHidden>"
-			. htmlspecialchars($notificationSettingsTargetUserId === $userId ? $notificationSettingsMessage : '', ENT_QUOTES, 'UTF-8')
-			. "</p>";
-
-		if (!$notificationSchemaReady) {
-			print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
-		} elseif (!$notificationTemplates) {
-			print "<p class='notification-empty'>No rows were found in notification_template.</p>";
-		} elseif (!$userNotificationRoles) {
-			print "<p class='notification-empty'>This user has no assigned role for saving notification settings.</p>";
-		} else {
-			print "<form method='post' class='notification-settings-form'>";
-			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
-			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
-			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
-			print "<input type='hidden' name='notification_settings_ajax' value='0'>";
-			print "<input type='hidden' name='notification_action' value='" . ($masterNotificationEnabled ? 'save' : 'enable') . "'>";
-			print "<table class='notification-template-list'><tbody>";
-			foreach ($notificationTemplates as $template) {
-				$templateId = (int) $template['id'];
-				$checked = '';
-				foreach ($userNotificationRoles as $role) {
-					if (!empty($notificationSettings[$userId][(int) $role['role_id']][$templateId])) {
-						$checked = ' checked';
-						break;
+if (!$usersByRole) {
+	print "<p class='text-center'>No users found.</p>";
+} else {
+	print "<div class='user-list-wrap'><table id='user-list-table' class='table table-bordered table-striped user-list-table'>
+		<thead><tr><th>Sl.</th><th>Name</th><th>Username</th><th>PIN</th><th>Password</th><th>Notification</th><th>Roles</th><th>Status</th>
+			<th class='user-column-toggle-gutter'><button type='button' class='user-column-toggle' data-user-columns-toggle aria-expanded='false' aria-controls='user-list-table' aria-label='Show login, mobile session, and authenticator columns' title='Show additional columns'>
+				<svg viewBox='0 0 32 32' aria-hidden='true' focusable='false'>
+					<path d='M14 4v24M18 4v24'/>
+					<path class='user-columns-expand' d='M11 16H3m0 0 4-4m-4 4 4 4M21 16h8m0 0-4-4m4 4-4 4'/>
+					<path class='user-columns-collapse' d='M3 16h8m0 0-4-4m4 4-4 4M29 16h-8m0 0 4-4m-4 4 4 4'/>
+				</svg><span class='sr-only'>Show login, mobile session, and authenticator columns</span>
+			</button></th>
+			<th class='user-extra-column'>Last Login Time</th><th class='user-extra-column'>Mobile Session</th><th class='user-extra-column'>Authenticator</th><th>Actions</th></tr></thead>";
+	$roleIndex = 0;
+	foreach ($usersByRole as $roleId => $roleGroup) {
+		$roleName = htmlspecialchars((string) $roleGroup['name'], ENT_QUOTES, 'UTF-8');
+		$roleRowsId = 'user-role-rows-' . (int) $roleId;
+		$roleExpanded = $roleIndex === 0;
+		$roleRowsHidden = $roleExpanded ? '' : ' hidden';
+		print "<tbody><tr class='user-role-group'><th colspan='10' data-user-role-colspan scope='rowgroup'><button type='button' class='user-role-toggle' data-user-role-toggle aria-expanded='" . ($roleExpanded ? 'true' : 'false') . "' aria-controls='$roleRowsId'><span class='user-role-chevron' aria-hidden='true'></span><span class='user-role-title'>$roleName</span><span class='text-muted'>(" . count($roleGroup['users']) . ")</span></button></th></tr></tbody>";
+		print "<tbody id='$roleRowsId' class='user-role-rows'$roleRowsHidden>";
+		foreach ($roleGroup['users'] as $user) {
+			$userId = (int) $user->id;
+			$assignedRoleId = (int) $user->assigned_role_id;
+			$notificationModalId = 'notification-modal-' . $userId . '-' . $assignedRoleId;
+			$userNotificationRoles = isset($notificationRolesByUser[$userId])
+				? $notificationRolesByUser[$userId]
+				: array();
+			$notificationEnabled = false;
+			foreach ($userNotificationRoles as $notificationRole) {
+				$notificationRoleId = (int) $notificationRole['role_id'];
+				foreach ($notificationTemplates as $template) {
+					if (!empty($notificationSettings[$userId][$notificationRoleId][(int) $template['id']])) {
+						$notificationEnabled = true;
+						break 2;
 					}
 				}
-				$radioName = "notification_templates[$templateId]";
-				$radioId = "notification-radio-$userId-$templateId";
-				$templateRoleLabel = trim((string) $template['role']);
-				if (ctype_digit($templateRoleLabel) && isset($notificationRoleNamesById[(int) $templateRoleLabel])) {
-					$templateRoleLabel = $notificationRoleNamesById[(int) $templateRoleLabel];
-				}
-				print "<tr>";
-				print "<td class='notification-template-name'><strong>" . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</strong></td>";
-				print "<td class='notification-template-choice'><label for='$radioId'><input id='$radioId' type='radio' class='notification-template-radio' name='$radioName' value='1'$checked><span class='sr-only'>Enable " . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</span></label></td>";
-				print "<td class='notification-template-role'>" . htmlspecialchars($templateRoleLabel, ENT_QUOTES, 'UTF-8') . "</td>";
-				print "</tr>";
 			}
-			print "</tbody></table>";
-			print "<footer class='notification-dialog-actions'>";
-			if ($masterNotificationEnabled) {
-				print "<button type='submit' name='notification_action' value='save' data-notification-action='save' class='notification-save'>Save changes</button>";
-				print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button>";
-			} else {
-				print "<button type='submit' name='notification_action' value='enable' data-notification-action='enable' class='notification-save'>Turn on and save</button>";
+			$notificationLabel = $notificationEnabled ? 'Yes' : 'No';
+			print "<tr>";
+			print "<td>$i</td>";
+			print "<td>$user->u_fullname</td>";
+			print "<td><a href='?loginas=$user->id'>$user->u_username</a>";
+			if (uid() == 1) {
+				print "<a href='?loginas=$user->id' class='frht'><i class='glyphicon glyphicon-log-in'></i></a>";
 			}
-			print "</footer></form>";
-		}
-		if ((!$notificationSchemaReady || !$notificationTemplates || !$userNotificationRoles) && $masterNotificationEnabled) {
-			print "<form method='post' class='notification-settings-form notification-disable-form'>";
-			print "<input type='hidden' name='notification_settings_user' value='$userId'>";
-			print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
-			print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
-			print "<input type='hidden' name='notification_settings_ajax' value='0'>";
-			print "<input type='hidden' name='notification_action' value='disable'>";
-			print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button></form>";
-		}
-		print "</section></div>";
-	} else {
-		print htmlspecialchars($notificationLabel, ENT_QUOTES, 'UTF-8');
-	}
-	print "</td>";
+			print "</td>";
+			print "<td>$user->u_pin</td>";
+			print "<td>$user->pass</td>";
+			print "<td class='text-center'>";
+			if ((int) uid() === 1) {
+				print "<button type='button' class='notification-open' data-notification-open='$notificationModalId' aria-haspopup='dialog' aria-controls='$notificationModalId'>$notificationLabel</button>";
+				print "<div id='$notificationModalId' class='notification-modal' hidden>";
+				print "<div class='notification-modal-backdrop' data-notification-close></div>";
+				print "<section class='notification-dialog' role='dialog' aria-modal='true' aria-labelledby='notification-title-$userId-$assignedRoleId' tabindex='-1'>";
+				print "<header class='notification-dialog-header'><div><h2 id='notification-title-$userId-$assignedRoleId'>Notification types</h2><p>" . htmlspecialchars((string) $user->u_fullname, ENT_QUOTES, 'UTF-8') . " - Selected: <span data-notification-selected>" . ($notificationEnabled ? 'Yes' : 'No') . "</span> - Master: <span data-notification-master>" . ((int) $user->order_notification === 1 ? 'On' : 'Off') . "</span></p></div>";
+				print "<button type='button' class='notification-close' data-notification-close aria-label='Close notification settings'>&times;</button></header>";
+				$messageHidden = $notificationSettingsTargetUserId === $userId && $notificationSettingsMessage !== '' ? '' : ' hidden';
+				print "<p class='notification-save-message' role='status'$messageHidden>"
+					. htmlspecialchars($notificationSettingsTargetUserId === $userId ? $notificationSettingsMessage : '', ENT_QUOTES, 'UTF-8')
+					. "</p>";
 
-	// print "<td>$avatar</td>";
-	print "<td>$user->roles</td>";
-	print "<td>$user->u_date_created</td>";
-	print "<td>" . ($user->u_status ? "Active" : "Inactive") . "</td>";
-	// print "<td>{$owners[$user->u_created_by]}</td>";
-	print "<td>$user->u_last_ip</td>";
-	// print "<td>$user->u_loggedin</td>";
-	print "<td>$user->u_last_login_time</td>";
-	print "<td>";
-	if (!empty($user->last_login)) {
-		print htmlspecialchars((string) $user->last_login, ENT_QUOTES, 'UTF-8');
-		if ((int) uid() === 1) {
-			print "<form method='post' onsubmit=\"return confirm('Log this user out of the mobile app?');\">
-				<input type='hidden' name='mobile_logout_user' value='" . (int) $user->id . "' />
-				<input type='hidden' name='mobile_logout_csrf' value='" . htmlspecialchars($_SESSION[$mobileLogoutCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
-				<button type='submit' class='btn btn-warning btn-sm'>Log out mobile</button>
-			</form>";
+				if (!$notificationSchemaReady) {
+					print "<p class='notification-empty'>Notification tables are unavailable. Apply the supplied SQL before saving selections.</p>";
+				} elseif (!$notificationTemplates) {
+					print "<p class='notification-empty'>No rows were found in notification_template.</p>";
+				} elseif (!$userNotificationRoles) {
+					print "<p class='notification-empty'>This user has no assigned role for saving notification settings.</p>";
+				} else {
+					print "<form method='post' class='notification-settings-form'>";
+					print "<input type='hidden' name='notification_settings_user' value='$userId'>";
+					print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
+					print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+					print "<input type='hidden' name='notification_settings_ajax' value='0'>";
+					print "<input type='hidden' name='notification_action' value='" . ((int) $user->order_notification === 1 ? 'save' : 'enable') . "'>";
+					print "<table class='notification-template-list'><tbody>";
+					foreach ($notificationTemplates as $template) {
+						$templateId = (int) $template['id'];
+						$checked = '';
+						foreach ($userNotificationRoles as $notificationRole) {
+							if (!empty($notificationSettings[$userId][(int) $notificationRole['role_id']][$templateId])) {
+								$checked = ' checked';
+								break;
+							}
+						}
+						$radioName = "notification_templates[$templateId]";
+						$radioId = "notification-radio-$userId-$assignedRoleId-$templateId";
+						$templateRoleLabel = trim((string) $template['role']);
+						if (ctype_digit($templateRoleLabel) && isset($notificationRoleNamesById[(int) $templateRoleLabel])) {
+							$templateRoleLabel = $notificationRoleNamesById[(int) $templateRoleLabel];
+						}
+						print "<tr>";
+						print "<td class='notification-template-name'><strong>" . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</strong></td>";
+						print "<td class='notification-template-choice'><label for='$radioId'><input id='$radioId' type='radio' class='notification-template-radio' name='$radioName' value='1'$checked><span class='sr-only'>Enable " . htmlspecialchars($template['name'], ENT_QUOTES, 'UTF-8') . "</span></label></td>";
+						print "<td class='notification-template-role'>" . htmlspecialchars($templateRoleLabel, ENT_QUOTES, 'UTF-8') . "</td>";
+						print "</tr>";
+					}
+					print "</tbody></table>";
+					print "<footer class='notification-dialog-actions'>";
+					if ((int) $user->order_notification === 1) {
+						print "<button type='submit' name='notification_action' value='save' data-notification-action='save' class='notification-save'>Save changes</button>";
+						print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button>";
+					} else {
+						print "<button type='submit' name='notification_action' value='enable' data-notification-action='enable' class='notification-save'>Turn on and save</button>";
+					}
+					print "</footer></form>";
+				}
+
+				if ((!$notificationSchemaReady || !$notificationTemplates || !$userNotificationRoles) && (int) $user->order_notification === 1) {
+					print "<form method='post' class='notification-settings-form notification-disable-form'>";
+					print "<input type='hidden' name='notification_settings_user' value='$userId'>";
+					print "<input type='hidden' name='notification_settings_csrf' value='" . htmlspecialchars($notificationSettingsCsrf, ENT_QUOTES, 'UTF-8') . "'>";
+					print "<input type='hidden' name='notification_scroll_y' value='$notificationSettingsRestoreScroll'>";
+					print "<input type='hidden' name='notification_settings_ajax' value='0'>";
+					print "<input type='hidden' name='notification_action' value='disable'>";
+					print "<button type='submit' name='notification_action' value='disable' data-notification-action='disable' class='notification-disable'>Turn off</button></form>";
+				}
+				print "</section></div>";
+			} else {
+				print htmlspecialchars($notificationLabel, ENT_QUOTES, 'UTF-8');
+			}
+			print "</td>";
+			print "<td>" . implode(', ', array_values($rolesByUser[$userId])) . "</td>";
+			print "<td>" . ($user->u_status ? "Active" : "Inactive") . "</td>";
+			print "<td class='user-column-toggle-gutter' aria-hidden='true'></td>";
+			print "<td class='user-extra-column'>$user->u_last_login_time</td>";
+			print "<td class='user-extra-column'>";
+			if (!empty($user->last_login)) {
+				print htmlspecialchars((string) $user->last_login, ENT_QUOTES, 'UTF-8');
+				if ((int) uid() === 1) {
+					print "<form method='post' onsubmit=\"return confirm('Log this user out of the mobile app?');\">
+						<input type='hidden' name='mobile_logout_user' value='" . (int) $user->id . "' />
+						<input type='hidden' name='mobile_logout_csrf' value='" . htmlspecialchars($_SESSION[$mobileLogoutCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
+						<button type='submit' class='btn btn-warning btn-sm'>Log out mobile</button>
+					</form>";
+				}
+			} else {
+				print "Not logged in";
+			}
+			print "</td>";
+			print "<td class='user-extra-column'>";
+			print ((int) $user->totp_enabled === 1 ? (!empty($user->u_totp_secret) ? 'Required - enrolled' : 'Required - enrollment needed') : 'Disabled');
+			if ((int) uid() === 1 && (int) $user->totp_enabled === 1 && !empty($user->u_totp_secret)) {
+				print "<form method='post' onsubmit=\"return confirm('Reset this user\\'s authenticator? They must enroll again at next sign-in.');\">
+					<input type='hidden' name='totp_reset' value='" . (int) $user->id . "' />
+					<input type='hidden' name='totp_reset_csrf' value='" . htmlspecialchars($_SESSION[$totpResetCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
+					<button type='submit' class='btn btn-warning btn-sm'>Reset</button>
+				</form>";
+			}
+			print "</td>";
+			print "<td>" . options2('user', $user->id, array(($user->u_status ? 'deactivate' : 'activate'), 'edit', 'remove', 'reset_password')) . "</td>";
+			print "</tr>";
+			$i++;
 		}
-	} else {
-		print "Not logged in";
+		print "</tbody>";
+		$roleIndex++;
 	}
-	print "</td>";
-	print "<td>" . ((int) $user->totp_enabled === 1 ? (!empty($user->u_totp_secret) ? 'Required - enrolled' : 'Required - enrollment needed') : 'Disabled');
-	if ((int) uid() === 1 && (int) $user->totp_enabled === 1 && !empty($user->u_totp_secret)) {
-		print "<form method='post' onsubmit=\"return confirm('Reset this user\\'s authenticator? They must enroll again at next sign-in.');\">
-			<input type='hidden' name='totp_reset' value='" . (int) $user->id . "' />
-			<input type='hidden' name='totp_reset_csrf' value='" . htmlspecialchars($_SESSION[$totpResetCsrfKey], ENT_QUOTES, 'UTF-8') . "' />
-			<button type='submit' class='btn btn-warning btn-sm'>Reset</button>
-		</form>";
-	}
-	print "</td>";
-	// print "<td>$user->u_email</td>";
-	print "<td>" . options2('user', $user->id, array(($user->u_status ? 'deactivate' : 'activate'), 'edit', 'remove', 'reset_password')) . "</td>";
-	print "</tr>";
-	$i++;
+	print "</table></div>";
+	print "<script>
+		(function () {
+			var table = document.getElementById('user-list-table');
+			if (!table) return;
+			var columnToggle = table.querySelector('[data-user-columns-toggle]');
+			if (columnToggle) {
+				columnToggle.addEventListener('click', function () {
+					var expanded = table.classList.toggle('show-extra-columns');
+					var label = expanded
+						? 'Hide login, mobile session, and authenticator columns'
+						: 'Show login, mobile session, and authenticator columns';
+					columnToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+					columnToggle.setAttribute('aria-label', label);
+					columnToggle.setAttribute('title', expanded ? 'Hide additional columns' : 'Show additional columns');
+					table.querySelectorAll('[data-user-role-colspan]').forEach(function (cell) {
+						cell.colSpan = expanded ? 13 : 10;
+					});
+					var screenReaderLabel = columnToggle.querySelector('.sr-only');
+					if (screenReaderLabel) screenReaderLabel.textContent = label;
+				});
+			}
+			table.querySelectorAll('[data-user-role-toggle]').forEach(function (button) {
+				button.addEventListener('click', function () {
+					var rows = document.getElementById(button.getAttribute('aria-controls'));
+					if (!rows) return;
+					var expanded = button.getAttribute('aria-expanded') !== 'true';
+					button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+					rows.hidden = !expanded;
+				});
+			});
+		})();
+	</script>";
 }
-print "</tbody>";
-print "<tfoot><tr><th colspan='15'>" . options2('', '', array('add')) . "</th></tr></tfoot>";
-print "</table><br /><br />";
+print "<br /><br />";
 if ($totpResetMessage !== '') {
 	print "<p class='text-center'>" . htmlspecialchars($totpResetMessage, ENT_QUOTES, 'UTF-8') . "</p>";
 }
